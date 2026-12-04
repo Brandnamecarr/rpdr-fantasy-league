@@ -16,7 +16,7 @@
       "Bash(npx vitest *)",
       "Bash(npx eslint *)",
       "Bash(node .claude/implement-issue/scripts/*)",
-      "Bash(node .claude/skills/issue-creator/check-issue.cjs *)",
+      "Bash(node .claude/skills/create-issue/check-issue.cjs *)",
       "Bash(git status *)",
       "Bash(git diff *)",
       "Bash(git log *)",
