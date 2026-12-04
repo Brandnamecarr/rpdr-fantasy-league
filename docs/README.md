@@ -1,7 +1,7 @@
 # rpdr-fantasy-league — Docs Index
 
 > Backend API for RPDR Fantasy, a fantasy league app for RuPaul's Drag Race. Users draft queens onto teams, and those teams score points from episode results and fan votes.
-> Last verified against `main` @ `62430d3` (2026-11-25). If a doc disagrees with the code, the code wins. Fix the doc in the same PR.
+> Last verified against `main` @ `6237704` (2026-12-04). If a doc disagrees with the code, the code wins. Fix the doc in the same PR.
 
 ## Read in this order
 
