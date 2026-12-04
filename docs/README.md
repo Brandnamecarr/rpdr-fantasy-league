@@ -29,6 +29,8 @@ npm run dev              # ts-node src/server.ts on PORT (default 3000)
 
 Build with `npm run build` (output in `dist/`) and start with `npm start`. Jest is configured to read `src/__tests__/`, but that folder doesn't exist yet, so **there are no backend tests**.
 
+`.github/workflows/ci.yml` runs these on every PR and every push to `main`: **Build** (`npx prisma generate` + `npm run build`) and **Test** (`npm test`, skipped until a `src/__tests__/**/*.test.ts` file exists). Both are required checks on `main`; see [workflow.md](workflow.md#branch-protection).
+
 ## Sibling repo
 
 The frontend is `../rpdr-fantasy-web` (React + Vite). It calls this API through URL constants in `src/components/utilities/constants.ts`. See [contracts.md](contracts.md).
