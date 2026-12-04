@@ -1,7 +1,7 @@
 # rpdr-fantasy-league — Docs Index
 
 > Backend API for RPDR Fantasy, a fantasy league app for RuPaul's Drag Race. Users draft queens onto teams, and those teams score points from episode results and fan votes.
-> Last verified against `main` @ `62430d3` (2026-11-25). If a doc disagrees with the code, the code wins. Fix the doc in the same PR.
+> Last verified against `main` @ `48f83e7` (2026-12-04). If a doc disagrees with the code, the code wins. Fix the doc in the same PR.
 
 ## Read in this order
 
@@ -28,6 +28,8 @@ npm run dev              # ts-node src/server.ts on PORT (default 3000)
 ```
 
 Build with `npm run build` (output in `dist/`) and start with `npm start`. Jest is configured to read `src/__tests__/`, but that folder doesn't exist yet, so **there are no backend tests**.
+
+`.github/workflows/ci.yml` runs these on every PR and every push to `main`: **Build** (`npx prisma generate` + `npm run build`) and **Test** (`npm test`, skipped until a `src/__tests__/**/*.test.ts` file exists). Both are required checks on `main`; see [workflow.md](workflow.md#branch-protection).
 
 ## Sibling repo
 
