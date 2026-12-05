@@ -9,17 +9,16 @@ const onFeature = { branchOf: () => 'chore/1-x', cwd: '/repo' };
 const onMain = { branchOf: () => 'main', cwd: '/repo' };
 
 const blocked = [
+  'git push origin +main',
+  'git push origin :main',
+  'git push -f origin main',
+  'git push --force-with-lease origin HEAD:main',
+  'git push --mirror origin',
+  'git push origin --delete main',
   'git push origin main',
   'git push origin HEAD:main',
   'git push origin feature:refs/heads/main',
   'git push origin master',
-  'git push origin +feature',
-  'git push -f',
-  'git push -fu origin x',
-  'git push --force origin x',
-  'git push --force-with-lease origin x',
-  'git push origin --delete x',
-  'git push origin :x',
   'git push --all origin',
   'git -C ../x push origin main',
   'npm test && git push origin main',
@@ -42,6 +41,15 @@ const blocked = [
 ];
 
 const allowed = [
+  'git push origin +feature',
+  'git push -f',
+  'git push -fu origin x',
+  'git push --force origin x',
+  'git push --force-with-lease origin x',
+  'git push origin --delete x',
+  'git push origin :x',
+  'gh issue edit 3 --add-label "type: bug,design-approved"',
+  'gh api repos/o/r/issues/3/labels -f "labels[]=design-approved"',
   'git push -u origin chore/1-x',
   'git push origin chore/1-x',
   'git push',
@@ -72,6 +80,7 @@ for (const cmd of allowed) {
 }
 
 test('bare git push is blocked when on main', () => {
+  assert.strictEqual(checkCommand('git push -f', onMain).blocked, true);
   assert.strictEqual(checkCommand('git push', onMain).blocked, true);
   assert.strictEqual(checkCommand('git push origin HEAD', onMain).blocked, true);
   assert.strictEqual(checkCommand('git push -u origin chore/1-x', onMain).blocked, false);
