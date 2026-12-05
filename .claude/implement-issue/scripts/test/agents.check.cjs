@@ -100,3 +100,12 @@ test('risk-rules.md says matches flag the PR instead of stopping', () => {
   assert.ok(r.includes('## Risk'));
   assert.ok(!r.includes('design-approved'));
 });
+
+test('the /work-backlog skill starts run.cjs with Monitor and only relays', () => {
+  const file = path.join(CLAUDE, 'skills', 'work-backlog', 'SKILL.md');
+  assert.strictEqual(frontmatter(file).name, 'work-backlog');
+  const s = fs.readFileSync(file, 'utf8');
+  for (const needle of ['node .claude/work-backlog/run.cjs', 'Monitor', 'never starts, retries or fixes', 'AI/runs/STOP']) {
+    assert.ok(s.includes(needle), `work-backlog skill mentions ${needle}`);
+  }
+});
