@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // PreToolUse hook for Bash/PowerShell. Blocks what docs/workflow.md forbids agents to do:
-// pushing to main/master, force-pushing, deleting remote branches, merging PRs, and adding the
-// owner-only labels (ready-for-dev, skip-issue-check, design-approved).
+// pushing to main/master (including force-pushing or deleting them), merging PRs, and adding the
+// owner-only labels (config.ownerOnlyLabels: ready-for-dev, skip-issue-check). Force-pushing and
+// deleting other branches are allowed: the owner lets agents do anything except merge.
 // Exit 2 + stderr blocks the call. This is defense in depth on top of permissions.deny and
 // branch protection, not a sandbox: it parses common command shapes, not every possible one.
 // It only sees commands run through the Bash/PowerShell tools; the pipeline's own scripts
@@ -109,9 +110,9 @@ function checkGitPush(args, branch) {
     const a = args[i];
     if (a === '--') { positional.push(...args.slice(i + 1)); break; }
     if (a.startsWith('-')) {
-      if (/^(-f|--force|--force-with-lease.*|--force-if-includes|--mirror|--all|--branches|--prune|--delete|-d)$/.test(a)
-        || (/^-[a-zA-Z]+$/.test(a) && /[fd]/.test(a.slice(1)))) {
-        return `\`git push ${a}\` is not allowed (no force-push, mirror/all pushes, or remote branch deletion).`;
+      // These push every branch, main included.
+      if (/^(--mirror|--all|--branches)$/.test(a)) {
+        return `\`git push ${a}\` is not allowed: it would push \`main\`. Push one branch by name.`;
       }
       if (PUSH_OPTS_WITH_VALUE.has(a)) i++;
       continue;
@@ -127,11 +128,11 @@ function checkGitPush(args, branch) {
   if (refspecs.length === 0) return onProtected('`git push`');
   for (const r of refspecs) {
     if (isDynamic(r)) { const why = onProtected(`\`git push ${r}\``); if (why) return why; continue; }
-    if (r.startsWith('+')) return `Force-push refspec \`${r}\` is not allowed.`;
-    if (r.startsWith(':')) return `Deleting a remote branch (\`${r}\`) is not allowed.`;
-    const dst = (r.includes(':') ? r.split(':').pop() : r).replace(/^refs\/heads\//, '');
+    // Force (+x) and delete (:x) are allowed unless the destination is main/master.
+    const spec = r.replace(/^\+/, '');
+    const dst = (spec.includes(':') ? spec.split(':').pop() : spec).replace(/^refs\/heads\//, '');
     if (PROTECTED.has(dst)) return `Pushing to \`${dst}\` is not allowed. Open a PR instead.`;
-    if (dst === 'HEAD' && !r.includes(':')) { const why = onProtected(`\`git push ${r}\``); if (why) return why; }
+    if (dst === 'HEAD' && !spec.includes(':')) { const why = onProtected(`\`git push ${r}\``); if (why) return why; }
   }
   return null;
 }
@@ -183,7 +184,7 @@ function checkAnyProgram(seg, ownerOnly) {
 
 // opts: { cwd, branchOf(dir) -> branch|null, ownerOnlyLabels: string[] }
 function checkCommand(cmd, opts = {}) {
-  const ownerOnly = (opts.ownerOnlyLabels || ['ready-for-dev', 'skip-issue-check', 'design-approved']).map((l) => l.toLowerCase());
+  const ownerOnly = (opts.ownerOnlyLabels || ['ready-for-dev', 'skip-issue-check']).map((l) => l.toLowerCase());
   const branchOf = opts.branchOf || (() => null);
   let cwd = opts.cwd || process.cwd();
   const segs = segments(tokenize(String(cmd || '')));

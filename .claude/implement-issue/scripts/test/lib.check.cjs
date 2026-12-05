@@ -53,7 +53,7 @@ test('parseArgs', () => {
 test('config has both repos and the owner-only labels', () => {
   const c = loadConfig();
   assert.ok(c.repos['rpdr-fantasy-league'] && c.repos['rpdr-fantasy-web']);
-  assert.deepStrictEqual(c.ownerOnlyLabels.sort(), ['design-approved', 'ready-for-dev', 'skip-issue-check']);
+  assert.deepStrictEqual(c.ownerOnlyLabels.sort(), ['ready-for-dev', 'skip-issue-check']);
   assert.strictEqual(c.limits.designRounds, 2);
   assert.strictEqual(c.limits.verifyLoops, 3);
 });

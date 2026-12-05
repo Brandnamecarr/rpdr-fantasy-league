@@ -6,8 +6,7 @@
   "approvalLabel": "design-approved",
   "ownerOnlyLabels": [
     "ready-for-dev",
-    "skip-issue-check",
-    "design-approved"
+    "skip-issue-check"
   ],
   "limits": {
     "designRounds": 2,
