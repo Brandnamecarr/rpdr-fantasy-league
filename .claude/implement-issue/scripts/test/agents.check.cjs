@@ -101,7 +101,9 @@ test('risk-rules.md says matches flag the PR instead of stopping', () => {
   assert.ok(!r.includes('design-approved'));
 });
 
-test('the /work-backlog skill starts run.cjs with Monitor and only relays', () => {
+// /work-backlog lives in league only; this file is identical in web, where the test is skipped.
+const hasWorkBacklog = fs.existsSync(path.join(CLAUDE, 'work-backlog'));
+test('the /work-backlog skill starts run.cjs with Monitor and only relays', { skip: !hasWorkBacklog }, () => {
   const file = path.join(CLAUDE, 'skills', 'work-backlog', 'SKILL.md');
   assert.strictEqual(frontmatter(file).name, 'work-backlog');
   const s = fs.readFileSync(file, 'utf8');
