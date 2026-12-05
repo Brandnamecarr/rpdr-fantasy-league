@@ -66,6 +66,28 @@ function worktreeRoot(cwd = process.cwd()) {
   return path.resolve(mainRoot(cwd), loadConfig().worktreeRoot);
 }
 
+// The AI/ folder (config.aiRoot, relative to the owner's main checkout, so a worktree resolves it
+// the same way). IMPLEMENT_ISSUE_AI_ROOT overrides it for tests.
+function aiRoot(cfg = loadConfig()) {
+  if (process.env.IMPLEMENT_ISSUE_AI_ROOT) return path.resolve(process.env.IMPLEMENT_ISSUE_AI_ROOT);
+  let base = REPO_ROOT;
+  try { base = mainRoot(REPO_ROOT); } catch { /* not a git checkout */ }
+  return path.resolve(base, cfg.aiRoot || '../AI');
+}
+
+// Absolute paths of one issue's files in AI/.
+function aiPaths(short, n, cfg = loadConfig()) {
+  const root = aiRoot(cfg);
+  const name = `${short}-${n}.md`;
+  return {
+    root,
+    design: path.join(root, 'plan-files', name),
+    plan: path.join(root, 'code-plans', name),
+    journal: path.join(root, 'issue-files', name),
+    runs: path.join(root, 'runs'),
+  };
+}
+
 // Repo-relative, forward slashes, no leading "./".
 function normPath(p) {
   return String(p).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
@@ -153,6 +175,6 @@ function workflowChecks(root = REPO_ROOT) {
 }
 
 module.exports = {
-  PIPELINE_DIR, REPO_ROOT, mainRoot, worktreeRoot, mergeBase, loadConfig, git, gh, ghJson, ghBin, repoInfo, normPath, globToRegExp,
+  PIPELINE_DIR, REPO_ROOT, mainRoot, worktreeRoot, aiRoot, aiPaths, mergeBase, loadConfig, git, gh, ghJson, ghBin, repoInfo, normPath, globToRegExp,
   parseFileList, sha12, out, parseArgs, readTitle, fail, workflowChecks,
 };
