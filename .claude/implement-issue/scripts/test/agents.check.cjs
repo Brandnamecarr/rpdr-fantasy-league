@@ -49,10 +49,13 @@ test('the skill names every agent and every script', () => {
   }
 });
 
-test('settings.json wires the guard hook and denies merges and force-pushes', () => {
+test('settings.json allows everything except merges, pushes to main and owner labels', () => {
   const s = JSON.parse(fs.readFileSync(path.join(CLAUDE, 'settings.json'), 'utf8'));
   const hook = s.hooks.PreToolUse.find((h) => /Bash/.test(h.matcher));
   assert.match(hook.hooks[0].command, /guard\.cjs/);
+  assert.deepStrictEqual(s.permissions.allow, ['Bash(*)', 'PowerShell(*)', 'Edit', 'Write', 'Read', 'WebFetch', 'WebSearch']);
+  assert.deepStrictEqual(s.permissions.additionalDirectories, ['../.worktrees/', '../AI/']);
   assert.ok(s.permissions.deny.includes('Bash(gh pr merge *)'));
-  assert.ok(s.permissions.deny.some((d) => d.startsWith('Bash(git push --force')));
+  assert.ok(s.permissions.deny.some((d) => d.includes('ready-for-dev')));
+  assert.ok(!s.permissions.deny.some((d) => d.includes('--force') || d.includes('design-approved') || d.includes('--delete')));
 });
