@@ -8,7 +8,7 @@ const review = (verdict, risk, findings = 'None.') => `VERDICT: ${verdict}\n\n##
 const allNo = '- API contract: NO: no routes change\n- Schema and migrations: NO: none\n- Auth: NO: none';
 
 test('PASS with all NO judgments is clean', () => {
-  assert.deepStrictEqual(parseReview(review('PASS', allNo), RULES), { verdict: 'PASS', blocking: [], judgmentMatches: [], problems: [] });
+  assert.deepStrictEqual(parseReview(review('PASS', allNo), RULES), { verdict: 'PASS', blocking: [], owner: [], judgmentMatches: [], problems: [] });
 });
 
 test('a MATCH line becomes a judgment match with its reason', () => {
@@ -35,4 +35,12 @@ test('PASS with a blocking finding is treated as FAIL', () => {
   const r = parseReview(review('PASS', allNo, '1. [blocking] src/x.ts does not exist'), RULES);
   assert.strictEqual(r.verdict, 'FAIL');
   assert.deepStrictEqual(r.blocking, ['[blocking] src/x.ts does not exist']);
+});
+
+test('[owner] findings are collected and fail the review', () => {
+  const md = 'VERDICT: PASS\n\n## Findings\n1. [owner] Should standings include eliminated queens?\n2. [minor] typo\n\n## Risk judgment\n';
+  const r = parseReview(md, []);
+  assert.deepStrictEqual(r.owner, ['[owner] Should standings include eliminated queens?']);
+  assert.strictEqual(r.verdict, 'FAIL');
+  assert.deepStrictEqual(parseReview('VERDICT: FAIL\n1. [blocking] x\n', []).owner, []);
 });
