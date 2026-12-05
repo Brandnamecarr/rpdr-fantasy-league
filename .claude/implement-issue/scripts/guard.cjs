@@ -131,6 +131,10 @@ function checkGitPush(args, branch) {
     // Force (+x) and delete (:x) are allowed unless the destination is main/master.
     const spec = r.replace(/^\+/, '');
     const dst = (spec.includes(':') ? spec.split(':').pop() : spec).replace(/^refs\/heads\//, '');
+    // ":" / "+:" push every matching branch, and a glob can match main: both could overwrite it.
+    if (spec.includes('*') || (spec.includes(':') && dst === '')) {
+      return `\`git push ${r}\` is not allowed: it can push \`main\`. Push one branch by name.`;
+    }
     if (PROTECTED.has(dst)) return `Pushing to \`${dst}\` is not allowed. Open a PR instead.`;
     if (dst === 'HEAD' && !spec.includes(':')) { const why = onProtected(`\`git push ${r}\``); if (why) return why; }
   }

@@ -14,7 +14,12 @@ function eligibility({ short, issue, journal, hasOpenPr, attempted, webLive }) {
   if (labels.includes('type: epic')) return no('epic');
   if (attempted && attempted.has(key(short, issue.number))) return no('already tried this run');
   const status = statusOf(journal);
-  if (hasOpenPr) return status === 'PR opened (league only)' ? { eligible: true, reason: 'web side left' } : no('PR open');
+  if (hasOpenPr) {
+    if (status === 'PR opened (league only)') return { eligible: true, reason: 'web side left' };
+    // The league PR is open but the web side stopped: the normal rules below decide.
+    const siblingLeft = journal && journal.header['Stopped-at'] === 'sibling';
+    if (!siblingLeft) return no('PR open');
+  }
   if (!journal) return { eligible: true, reason: 'new' };
   if (RETRY.has(status)) return { eligible: true, reason: `retry (${status})` };
   if (status === 'needs owner') return ownerDecision(journal) ? { eligible: true, reason: 'owner answered' } : no('waiting for owner');

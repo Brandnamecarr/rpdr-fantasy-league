@@ -65,15 +65,15 @@ There are two kinds of stop. Both end the run. Never work around a stop. Never m
 **1. Ready check.** `S/ready-check.cjs <N> IR --save "RUN"`. If `ok` is false, it's a **failed stop** listing `problems` (no journal exists yet: create it first, as below).
 - This writes `RUN/issue.json` (number, title, body, labels, type) and `RUN/title.txt`.
 - Agents read the issue from `RUN/issue.json`. They never need `gh`.
-- Create the journal if it doesn't exist: `J init "JOURNAL" --title-file "RUN/title.txt" --short <SHORT> --n <N>`. Then `J status "JOURNAL" running` and log that the run started.
+- Create the journal if it doesn't exist: `J init "JOURNAL" --title-file "RUN/title.txt" --short <SHORT> --n <N>`. Only when `init` printed `"created": true`, run `J status "JOURNAL" running`. **Never change an existing journal's Status here:** step 2 reads it to decide how to resume. Log that the run started.
 - **Web pipeline check** (league only): `git -C "<sibling path>" fetch origin main`, then `git -C "<sibling path>" ls-tree --name-only origin/main .claude/skills/implement-issue/SKILL.md`. `WEB_LIVE` is true when that prints the path. The sibling path is `repos.<repo>.sibling` in `config.json`.
 
-**2. Resume check.** `S/state.cjs status <N> IR` and `J show "JOURNAL"`. Then use the **first** row of this table that applies:
+**2. Resume check.** Delete `"RUN/owner-decision.md"` if it exists: an answer from an earlier stop must not steer this run (the owner's past answers stay in the journal's `## Decisions`). Then run `S/state.cjs status <N> IR` and `J show "JOURNAL"`, and use the **first** row of this table that applies:
 
 | State | Go to |
 |---|---|
-| `pr` is set | `J status "JOURNAL" "PR opened" --pr <url>` unless the journal says `PR opened (league only)`. If `DESIGN`'s `## Files` lists sibling-repo files and the sibling PR doesn't exist yet, do the sibling side (see Cross-repo). Otherwise end. |
-| Journal `Status` is `needs owner` | `J take-decision "JOURNAL" --out "RUN/owner-decision.md"`. If `found` is false, end without changes: the owner hasn't answered. If true, log it and resume at `Stopped-at`: `design` → step 3 (designer revises with the decision, review restarts at k = 1); `plan` → step 5; `verify` → step 6, then step 7 with a **fresh** round count of 3; `sibling` → the sibling side of Cross-repo with a fresh round count. Pass `RUN/owner-decision.md` to every agent from there on. |
+| Journal `Status` is `needs owner` | `J take-decision "JOURNAL" --out "RUN/owner-decision.md"`. If `found` is false, end without changes: the owner hasn't answered. If true, `J status "JOURNAL" running`, log it, and resume at `Stopped-at`: `design` → step 3 (designer revises with the decision, review restarts at k = 1); `plan` → step 5; `verify` → step 6, then steps 7–8 with a **fresh** count of 3 implementer–tester rounds; `sibling` → the sibling side of Cross-repo with a fresh round count. Pass `RUN/owner-decision.md` to every agent from there on. |
+| `pr` is set | `J status "JOURNAL" "PR opened" --pr <url>` unless the journal says `PR opened (league only)` or `Stopped-at` is `sibling`. If `DESIGN`'s `## Files` lists sibling-repo files and the sibling PR doesn't exist yet, do the sibling side (see Cross-repo). Otherwise end. |
 | Journal `Status` is `waiting: web pipeline` | If `WEB_LIVE`, set `running` and continue with step 5 (the design already passed review). Otherwise end without changes. |
 | `remoteBranch` is set, no PR | If `DESIGN` doesn't exist and `design` is true, `S/state.cjs get-design <N> "DESIGN" IR` (a branch from before designs moved to `AI/`). If `PLAN` is missing, run step 5. Then step 6 (it resumes and rebases the branch), then step 8 with a **fresh** loop count, starting with the tester. |
 | `PLAN` exists | Step 6. |
@@ -122,7 +122,7 @@ There are two kinds of stop. Both end the run. Never work around a stop. Never m
 
 When `DESIGN`'s `## Files` names files in the sibling repo (and `WEB_LIVE` is true):
 - Steps 1–5 run once, in the repo the issue lives in (league). The design and plan cover both repos.
-- Step 6: run `make-branch.cjs` a second time, with `--cwd "<sibling repo path>"`. That gives `WT_SIBLING`. A `conflict` there is a needs-owner stop at `sibling`.
+- Step 6: run `make-branch.cjs` a second time, with `--cwd "<sibling repo path>" --issue-repo <league owner/repo>`. That gives `WT_SIBLING`. A `conflict` there is a needs-owner stop at `sibling`.
 - Steps 7–8: pass both `WT` and `WT_SIBLING` to the implementer and tester. The tester verifies both.
 - Step 9: open the league PR first. Then the sibling PR:
   - Run `pr-author` for the sibling, writing `RUN/pr-sibling.md` and `RUN/pr-title-sibling.txt`, with `Closes <league-owner>/<league-repo>#<N>`.

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Creates (or resumes) the isolated worktree and branch for an issue.
-//   node make-branch.cjs <N> --type <bug|feature|refactor|chore> --title "<issue title>" [--cwd <repo>]
+//   node make-branch.cjs <N> --type <bug|feature|refactor|chore> --title "<issue title>" [--cwd <repo>] [--issue-repo o/r]
+// --issue-repo: the repo the issue lives in, when it isn't this one (the sibling side of a league issue).
 // Branch: <type>/<N>-<slug> from a fresh origin/main. Worktree: <worktreeRoot>/<repo>-<N>.
 // If a remote branch for issue N already exists it is reused, but only when every commit on it
 // carries the pipeline trailer (so the pipeline never builds on someone else's work).
@@ -37,27 +38,43 @@ function commitsOn(ref, cwd) {
   });
 }
 
-function remoteBranchFor(n, cwd) {
+// True when the branch's commits are for this issue: the pipeline's commits carry "Refs #N" (same
+// repo) or "Refs <owner>/<repo>#N" (a sibling branch for an issue in another repo). Branch names
+// alone collide: web's sibling branch for league #N looks like a branch for web #N.
+function belongsToIssue(commits, n, branchRepoFull, issueRepoFull) {
+  if (!commits.length) return true;
+  const esc = String(issueRepoFull).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const full = new RegExp(`\\bRefs\\s+${esc}#${n}(?!\\d)`, 'i');
+  const bare = new RegExp(`\\bRefs\\s+#${n}(?!\\d)`, 'i');
+  const same = String(branchRepoFull).toLowerCase() === String(issueRepoFull).toLowerCase();
+  return commits.some((c) => full.test(c.body) || (same && bare.test(c.body)));
+}
+
+function remoteBranchFor(n, cwd, branchRepoFull, issueRepoFull) {
   const heads = git(['ls-remote', '--heads', 'origin'], cwd).split(/\r?\n/)
     .map((l) => (l.split('\t')[1] || '').replace('refs/heads/', ''))
     .filter((b) => new RegExp(`^[\\w-]+/${n}-`).test(b));
-  return heads[0] || null;
+  return heads.find((b) => belongsToIssue(commitsOn(`origin/${b}`, cwd), n, branchRepoFull, issueRepoFull)) || null;
 }
 
 // A resumed branch is replayed onto the current origin/main, so work always builds on the latest
-// main. Returns true when commits moved. On a conflict the rebase is aborted (the worktree stays on
-// the branch's old head) and the run fails with conflict: true and the conflicting files, which
-// /implement-issue turns into a needs-owner stop.
+// main. Returns true when commits moved. Uncommitted work left by an interrupted run is kept
+// (--autostash). On a real conflict the rebase is aborted (the worktree stays on the branch's old
+// head) and the run fails with conflict: true and the files, which /implement-issue turns into a
+// needs-owner stop. Any other rebase error is a plain failure.
 function rebaseOntoMain(wt, branch) {
   const before = git(['rev-parse', 'HEAD'], wt);
   try {
-    git(['rebase', 'origin/main'], wt);
+    git(['rebase', '--autostash', 'origin/main'], wt);
   } catch (e) {
     let files = [];
     try { files = git(['diff', '--name-only', '--diff-filter=U'], wt).split(/\r?\n/).filter(Boolean); } catch { /* none */ }
     try { git(['rebase', '--abort'], wt); } catch { /* nothing to abort */ }
-    fail(`Rebasing ${branch} onto origin/main conflicts in: ${files.join(', ') || 'unknown files'}. The owner must decide how to resolve it.`,
-      { conflict: true, files, branch, path: wt });
+    if (files.length) {
+      fail(`Rebasing ${branch} onto origin/main conflicts in: ${files.join(', ')}. The owner must decide how to resolve it.`,
+        { conflict: true, files, branch, path: wt });
+    }
+    fail(`Rebasing ${branch} onto origin/main failed: ${e.stderr ? String(e.stderr).trim() : e.message}`, { branch, path: wt });
   }
   return git(['rev-parse', 'HEAD'], wt) !== before;
 }
@@ -71,10 +88,10 @@ if (require.main === module) {
     if (!/^\d+$/.test(n || '') || !args.type || !args.title) fail('Usage: make-branch.cjs <N> --type <type> (--title "<title>" | --title-file <path>) [--title-prefix "WIP: "]');
     const cfg = loadConfig();
     const root = mainRoot(cwd);
-    const { repo } = repoInfo(root);
+    const { repo, full } = repoInfo(root);
     git(['fetch', 'origin', '--prune'], root);
 
-    const existing = remoteBranchFor(n, root);
+    const existing = remoteBranchFor(n, root, full, args['issue-repo'] || full);
     const branch = existing || branchName(args.type, n, args.title);
     const wt = path.join(worktreeRoot(root), `${repo}-${n}`);
 
@@ -110,4 +127,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { slugify, branchName, foreignCommits };
+module.exports = { slugify, branchName, foreignCommits, belongsToIssue };
