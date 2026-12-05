@@ -8,7 +8,9 @@ Express + Prisma + PostgreSQL backend for RPDR Fantasy. The frontend lives in th
 
 **To file an issue, use the `create-issue` skill** ([.claude/skills/create-issue/SKILL.md](.claude/skills/create-issue/SKILL.md)). It shows you the draft first, labels the issue `needs-refinement`, and the owner adds `ready-for-dev` once it's good.
 
-**To implement a `ready-for-dev` issue, run `/implement-issue <N>`** ([.claude/skills/implement-issue/SKILL.md](.claude/skills/implement-issue/SKILL.md)). It designs, reviews, plans, implements, tests and opens the PR, and pauses for the owner's `design-approved` label on risky changes. Never add `design-approved` yourself.
+**To implement a `ready-for-dev` issue, run `/implement-issue <N>`** ([.claude/skills/implement-issue/SKILL.md](.claude/skills/implement-issue/SKILL.md)). It designs, reviews, plans, implements, tests and opens the PR, and keeps its design, code plan and journal in `AI/` next to the repos. It stops only for a real owner decision, written to the issue's journal in `AI/issue-files/`.
+
+**To work through every `ready-for-dev` issue, run `/work-backlog`** ([.claude/skills/work-backlog/SKILL.md](.claude/skills/work-backlog/SKILL.md)). It runs `/implement-issue` on each eligible issue, one at a time, until none are left.
 
 Rules that matter most:
 - Layers: `routes/` → `controllers/` → `services/` → `prisma`. See [docs/style.md](docs/style.md) and follow it rather than the nearest legacy file.
