@@ -44,6 +44,24 @@ function remoteBranchFor(n, cwd) {
   return heads[0] || null;
 }
 
+// A resumed branch is replayed onto the current origin/main, so work always builds on the latest
+// main. Returns true when commits moved. On a conflict the rebase is aborted (the worktree stays on
+// the branch's old head) and the run fails with conflict: true and the conflicting files, which
+// /implement-issue turns into a needs-owner stop.
+function rebaseOntoMain(wt, branch) {
+  const before = git(['rev-parse', 'HEAD'], wt);
+  try {
+    git(['rebase', 'origin/main'], wt);
+  } catch (e) {
+    let files = [];
+    try { files = git(['diff', '--name-only', '--diff-filter=U'], wt).split(/\r?\n/).filter(Boolean); } catch { /* none */ }
+    try { git(['rebase', '--abort'], wt); } catch { /* nothing to abort */ }
+    fail(`Rebasing ${branch} onto origin/main conflicts in: ${files.join(', ') || 'unknown files'}. The owner must decide how to resolve it.`,
+      { conflict: true, files, branch, path: wt });
+  }
+  return git(['rev-parse', 'HEAD'], wt) !== before;
+}
+
 if (require.main === module) {
   const args = parseArgs(process.argv.slice(2));
   args.title = readTitle(args);
@@ -70,7 +88,7 @@ if (require.main === module) {
     if (fs.existsSync(wt)) {
       const current = git(['rev-parse', '--abbrev-ref', 'HEAD'], wt);
       if (current !== branch) fail(`Worktree ${wt} exists on ${current}, not ${branch}.`, { path: wt });
-      out({ ok: true, branch, path: wt, resumed: true });
+      out({ ok: true, branch, path: wt, resumed: true, rebased: rebaseOntoMain(wt, branch) });
       process.exit(0);
     }
 
@@ -80,12 +98,13 @@ if (require.main === module) {
       if (localExists) git(['worktree', 'add', wt, branch], root);
       else git(['worktree', 'add', '--no-track', '-b', branch, wt, `origin/${existing}`], root);
       git(['merge', '--ff-only', `origin/${existing}`], wt);
-    } else {
-      if (localExists) fail(`Local branch ${branch} exists but was never pushed. The owner must push or delete it first.`, { branch });
-      // --no-track: the new branch must not track origin/main, so a bare `git push` can't target main.
-      git(['worktree', 'add', '--no-track', '-b', branch, wt, 'origin/main'], root);
+      out({ ok: true, branch, path: wt, resumed: true, rebased: rebaseOntoMain(wt, branch) });
+      process.exit(0);
     }
-    out({ ok: true, branch, path: wt, resumed: Boolean(existing) });
+    if (localExists) fail(`Local branch ${branch} exists but was never pushed. The owner must push or delete it first.`, { branch });
+    // --no-track: the new branch must not track origin/main, so a bare `git push` can't target main.
+    git(['worktree', 'add', '--no-track', '-b', branch, wt, 'origin/main'], root);
+    out({ ok: true, branch, path: wt, resumed: false });
   } catch (e) {
     fail(e.stderr ? String(e.stderr).trim() : e.message);
   }

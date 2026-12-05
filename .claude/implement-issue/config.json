@@ -3,7 +3,6 @@
   "trustedCommenters": [
     "github-actions[bot]"
   ],
-  "approvalLabel": "design-approved",
   "ownerOnlyLabels": [
     "ready-for-dev",
     "skip-issue-check"
