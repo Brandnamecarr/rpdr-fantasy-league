@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Pipeline state that lives on GitHub, so a re-run works the same locally and in Actions.
+// Pipeline state that lives on GitHub: the open PR, the pushed branch, and stop comments. The design,
+// code plan and journal live in AI/ (see journal.cjs and lib.aiPaths).
 //   node state.cjs status <N> [--issue-repo o/r] [--cwd <repo>]
-//   node state.cjs post-design <N> <design.md> [--risk <risk.json>] [--issue-repo o/r]
 //   node state.cjs comment <N> <message.md> [--issue-repo o/r]
-//   node state.cjs get-design <N> <out.md> [--issue-repo o/r]   writes the latest posted design text
+//   node state.cjs get-design <N> <out.md> [--issue-repo o/r]   legacy fallback: the design an older
+//     run posted as an issue comment, for a branch started before designs moved to AI/plan-files.
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { loadConfig, gh, ghJson, git, repoInfo, sha12, out, parseArgs, fail } = require('./lib.cjs');
+const { loadConfig, gh, ghJson, git, repoInfo, sha12, out, parseArgs, fail, prClosesIssue } = require('./lib.cjs');
 
 const DESIGN_RE = /<!-- implement-issue:design sha=([0-9a-f]{12}) -->/;
 const STATUS_MARKER = '<!-- implement-issue:status -->';
@@ -45,8 +46,8 @@ function isRisky(risk) {
   return Boolean(risk && (((risk.matches || []).length) || ((risk.judgmentMatches || []).length)));
 }
 
-// A risky design doesn't stop the run: the comment lists the matched rules, and the PR's Risk
-// section repeats them, so the owner reviews those areas at the PR.
+// The comment format older runs posted. Kept so findLatestDesign/extractDesign can be tested
+// against it; the pipeline no longer posts designs. A risky design never waited for approval.
 function designComment(designText, { risk } = {}) {
   const text = String(designText).trim() + '\n';
   const sha = sha12(text);
@@ -91,9 +92,11 @@ function status(n, repoFull, cwd) {
       .filter((b) => new RegExp(`^[\\w-]+/${n}-`).test(b));
   } catch { /* offline */ }
   // Skip branches whose PRs were all merged or closed: that work is finished, not resumable.
+  // A PR counts only when its body closes this issue: a web sibling branch for league #N has the
+  // same <type>/<N>- name as a branch for web #N.
   for (const b of heads) {
-    const prs = ghJson(['pr', 'list', '-R', here.full, '--head', b, '--state', 'all', '--json', 'number,url,state']) || [];
-    const open = prs.find((p) => p.state === 'OPEN');
+    const prs = ghJson(['pr', 'list', '-R', here.full, '--head', b, '--state', 'all', '--json', 'number,url,state,body']) || [];
+    const open = prs.find((p) => p.state === 'OPEN' && prClosesIssue(p.body, n, here.full, repoFull));
     if (open) { remoteBranch = b; pr = { number: open.number, url: open.url }; break; }
     if (prs.length === 0 && !remoteBranch) remoteBranch = b;
   }
@@ -101,7 +104,7 @@ function status(n, repoFull, cwd) {
     ok: true,
     issue: { number: issue.number, title: issue.title, state: issue.state, url: issue.url, labels: issue.labels.map((l) => l.name) },
     repo: here.full,
-    design: design && { id: design.id, sha: design.sha, createdAt: design.createdAt },
+    design: Boolean(design),
     remoteBranch,
     pr,
   };
@@ -112,16 +115,11 @@ if (require.main === module) {
   const [cmd, n, file] = args._;
   const cwd = path.resolve(args.cwd || process.cwd());
   try {
-    if (!cmd || !/^\d+$/.test(n || '')) fail('Usage: state.cjs <status|post-design|comment|get-design> <N> [file]');
+    if (!cmd || !/^\d+$/.test(n || '')) fail('Usage: state.cjs <status|comment|get-design> <N> [file]');
     const repoFull = issueRepo(args, cwd);
     const cfg = loadConfig();
     if (cmd === 'status') out(status(n, repoFull, cwd));
-    else if (cmd === 'post-design') {
-      const risk = args.risk ? JSON.parse(fs.readFileSync(args.risk, 'utf8')) : null;
-      const { sha, body } = designComment(fs.readFileSync(file, 'utf8'), { risk });
-      const url = gh(['issue', 'comment', n, '-R', repoFull, '--body-file', '-'], { input: body });
-      out({ ok: true, sha, url });
-    } else if (cmd === 'comment') {
+    else if (cmd === 'comment') {
       const url = gh(['issue', 'comment', n, '-R', repoFull, '--body-file', '-'], { input: statusComment(fs.readFileSync(file, 'utf8')) });
       out({ ok: true, url });
     } else if (cmd === 'get-design') {
