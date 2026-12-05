@@ -34,19 +34,23 @@ async function runLoop(deps, { config, dryRun = false }) {
   const watchOnly = new Set();
   const rows = [];
   const live = {};
-  for (const repo of config.repos) live[repo.short] = await deps.isLive(repo);
+  // isLive returns {live, reason} (or a bare boolean, in tests).
+  for (const repo of config.repos) {
+    const r = await deps.isLive(repo);
+    live[repo.short] = typeof r === 'object' && r ? r : { live: Boolean(r), reason: 'no /implement-issue on main yet' };
+  }
 
   for (;;) {
     if (deps.shouldStop()) break;
     const listed = [];
     for (const repo of config.repos) {
       for (const issue of await deps.listIssues(repo)) {
-        if (!live[repo.short]) {
+        if (!live[repo.short].live) {
           const k = key(repo.short, issue.number);
           if (!watchOnly.has(k)) {
             watchOnly.add(k);
             rows.push({ ref: `${repo.short}#${issue.number}`, result: `ready, but ${repo.short} has no /implement-issue`, minutes: 0, journalPath: '-' });
-            deps.print(eventLine('skip', { ref: `${repo.short}#${issue.number}`, reason: `${repo.short} has no /implement-issue on main yet` }));
+            deps.print(eventLine('skip', { ref: `${repo.short}#${issue.number}`, reason: `${repo.short}: ${live[repo.short].reason}` }));
           }
           continue;
         }
@@ -60,7 +64,7 @@ async function runLoop(deps, { config, dryRun = false }) {
       journals.set(k, deps.readJournal(deps.journalPath(short, issue.number)));
       openPrs.set(k, await deps.openPrClosing(repo, issue.number));
     }
-    const state = { listed, journals, openPrs, attempted, webLive: Boolean(live.web) };
+    const state = { listed, journals, openPrs, attempted, webLive: Boolean(live.web && live.web.live) };
 
     if (dryRun) {
       for (const c of classify(state)) {
@@ -167,11 +171,14 @@ function realDeps(config, { assumeLive = [], stopState }) {
       return prs.find((p) => lib.prClosesIssue(p.body, n, full, full)) || null;
     },
     isLive: async (repo) => {
-      if (assumeLive.includes(repo.short)) return true;
+      if (assumeLive.includes(repo.short)) return { live: true, reason: null };
+      let onMain = false;
       try {
         lib.git(['fetch', '-q', 'origin', 'main'], repo.path);
-        return Boolean(lib.git(['ls-tree', '--name-only', 'origin/main', '.claude/skills/implement-issue/SKILL.md'], repo.path));
-      } catch { return false; }
+        onMain = Boolean(lib.git(['ls-tree', '--name-only', 'origin/main', '.claude/skills/implement-issue/SKILL.md'], repo.path));
+      } catch { /* missing repo or offline */ }
+      const inCheckout = fs.existsSync(path.join(repo.path, '.claude', 'skills', 'implement-issue', 'SKILL.md'));
+      return repoLive({ onMain, inCheckout });
     },
     spawnIssue: (repo, n, { timeoutMs, budget, logFile }) => new Promise((resolve) => {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -185,24 +192,73 @@ function realDeps(config, { assumeLive = [], stopState }) {
         ? childProcess.spawn('claude', args.map((a) => (/\s/.test(a) ? `"${a}"` : a)), { cwd: repo.path, shell: true, windowsHide: true, detached: true })
         : childProcess.spawn('claude', args, { cwd: repo.path, detached: true });
       current = { child, stoppedByOwner: false };
-      child.stdout.pipe(log);
-      child.stderr.pipe(log);
-      let timedOut = false;
-      const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
-      const done = (exitCode) => {
-        clearTimeout(timer);
-        const stoppedByOwner = current && current.stoppedByOwner;
+      superviseChild(child, { log, timeoutMs, kill: () => killTree(child) }).then((res) => {
+        const stoppedByOwner = Boolean(current && current.stoppedByOwner);
         current = null;
-        log.end();
-        resolve({ exitCode, timedOut, stoppedByOwner });
-      };
-      child.on('error', (e) => { log.write(`spawn error: ${e.message}\n`); done(127); });
-      child.on('exit', (code) => done(code));
+        resolve({ ...res, stoppedByOwner });
+      });
     }),
   };
 }
 
-module.exports = { runLoop, killTree, spawnArgs, questionOf, stopRequested };
+// Pipes a run's output into log and resolves once, with {exitCode, timedOut}, when the child has
+// closed (all output read). Output that arrives after 'exit' is still logged. On timeout it kills
+// the child; if the kill fails and the child never closes, it resolves anyway after graceMs, so
+// one stuck run can't hang the backlog.
+function superviseChild(child, { log, timeoutMs, graceMs = 60000, kill }) {
+  return new Promise((resolve) => {
+    let finished = false;
+    let timedOut = false;
+    let exitCode = null;
+    let grace = null;
+    log.on('error', () => { /* a log write problem must not kill the loop */ });
+    child.stdout.pipe(log, { end: false });
+    child.stderr.pipe(log, { end: false });
+    const done = (code) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      try { log.end(); } catch { /* already ended */ }
+      resolve({ exitCode: code, timedOut });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+      grace = setTimeout(() => done(null), graceMs);
+    }, timeoutMs);
+    child.on('error', (e) => { if (!finished) log.write(`spawn error: ${e.message}\n`); done(127); });
+    child.on('exit', (code) => { exitCode = code; });
+    child.on('close', (code) => done(exitCode ?? code));
+  });
+}
+
+// Ctrl+C once: finish the current issue, then stop. Twice: kill it too. SIGTERM, SIGBREAK (Ctrl+Break
+// or a closed console on Windows) and process exit kill it at once: the child is detached and would
+// otherwise keep running with no time limit.
+function installSignalHandlers(proc, stopState) {
+  let sigints = 0;
+  proc.on('SIGINT', () => {
+    sigints++;
+    stopState.stop = true;
+    if (sigints === 1) proc.stdout.write('Stopping after the current issue. Press Ctrl+C again to stop it now.\n');
+    else stopState.killCurrent();
+  });
+  for (const sig of ['SIGTERM', 'SIGBREAK']) {
+    proc.on(sig, () => { stopState.stop = true; stopState.killCurrent(); if (proc.exit) proc.exit(1); });
+  }
+  proc.on('exit', () => { stopState.stop = true; stopState.killCurrent(); });
+}
+
+// A repo can run issues only when /implement-issue is on origin/main and in the owner's checkout
+// (claude -p runs in that checkout, on whatever branch it has).
+function repoLive({ onMain, inCheckout }) {
+  if (!onMain) return { live: false, reason: 'no /implement-issue on origin/main' };
+  if (!inCheckout) return { live: false, reason: 'the local checkout has no /implement-issue (pull main or switch branch)' };
+  return { live: true, reason: null };
+}
+
+module.exports = { runLoop, killTree, spawnArgs, questionOf, stopRequested, superviseChild, installSignalHandlers, repoLive };
 
 if (require.main === module) {
   const { parseArgs, mainRoot } = require('../implement-issue/scripts/lib.cjs');
@@ -213,13 +269,7 @@ if (require.main === module) {
   const config = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8'));
   config.repos = config.repos.map((r) => ({ ...r, path: path.resolve(here, r.path) }));
   const stopState = { stop: false, killCurrent: () => {} };
-  let sigints = 0;
-  process.on('SIGINT', () => {
-    sigints++;
-    stopState.stop = true;
-    if (sigints === 1) process.stdout.write('Stopping after the current issue. Press Ctrl+C again to stop it now.\n');
-    else stopState.killCurrent();
-  });
+  installSignalHandlers(process, stopState);
   const assumeLive = typeof args['assume-live'] === 'string' ? args['assume-live'].split(',') : [];
   runLoop(realDeps(config, { assumeLive, stopState }), { config, dryRun: Boolean(args['dry-run']) })
     .then(() => process.exit(0))
