@@ -48,16 +48,22 @@ function trimBlank(lines) {
 
 function parseJournal(text) {
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-  const j = { title: '', header: {}, sections: {}, extra: [] };
+  // preamble: anything the owner typed in the header area that isn't a header line. Kept, never dropped.
+  const j = { title: '', header: {}, sections: {}, extra: [], preamble: [] };
   for (const k of HEADER_KEYS) j.header[k] = '-';
   for (const s of SECTIONS) j.sections[s] = '';
   let current = null;
   let body = [];
+  // A heading that appears twice keeps both bodies, in order.
+  const join = (a, b) => (a && b ? `${a}\n\n${b}` : a || b);
   const flush = () => {
     if (current === null) return;
     const content = trimBlank(body).join('\n');
-    if (SECTIONS.includes(current)) j.sections[current] = content;
-    else j.extra.push({ name: current, body: content });
+    if (SECTIONS.includes(current)) j.sections[current] = join(j.sections[current], content);
+    else {
+      const prev = j.extra.find((e) => e.name === current);
+      if (prev) prev.body = join(prev.body, content); else j.extra.push({ name: current, body: content });
+    }
   };
   for (const line of lines) {
     const h = line.match(/^## (.+?)\s*$/);
@@ -66,7 +72,8 @@ function parseJournal(text) {
     const t = line.match(/^# (.+?)\s*$/);
     if (t && !j.title) { j.title = t[1]; continue; }
     const kv = line.match(/^([A-Za-z -]+?):\s*(.*?)\s*$/);
-    if (kv && HEADER_KEYS.includes(kv[1])) j.header[kv[1]] = kv[2] || '-';
+    if (kv && HEADER_KEYS.includes(kv[1])) { j.header[kv[1]] = kv[2] || '-'; continue; }
+    if (line.trim()) j.preamble.push(line);
   }
   flush();
   return j;
@@ -81,6 +88,7 @@ function formatJournal(j) {
   const out = [`# ${j.title}`, ''];
   for (const k of HEADER_KEYS) out.push(`${k}: ${(j.header && j.header[k]) || '-'}`);
   out.push('');
+  if (j.preamble && j.preamble.length) out.push(...j.preamble, '');
   const all = SECTIONS.map((name) => {
     let body = (j.sections && j.sections[name]) || '';
     if (name === 'Owner decision') {

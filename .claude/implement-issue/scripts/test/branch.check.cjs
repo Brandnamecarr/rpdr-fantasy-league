@@ -29,7 +29,7 @@ function setup({ conflict }) {
   g(other, 'pull', '-q', 'origin', 'main');
   g(other, 'checkout', '-q', '-b', 'chore/9-x');
   fs.writeFileSync(path.join(other, 'a.txt'), 'branch\n');
-  g(other, 'commit', '-q', '-am', `branch work\n\n${TRAILER}`);
+  g(other, 'commit', '-q', '-am', `branch work\n\nRefs #9\n${TRAILER}`);
   g(other, 'push', '-q', 'origin', 'chore/9-x');
   g(other, 'checkout', '-q', 'main');
   if (conflict) fs.writeFileSync(path.join(other, 'a.txt'), 'main change\n');
