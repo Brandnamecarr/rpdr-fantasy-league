@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Reads the design-reviewer's verdict and combines it with risk-check's path matches.
 //   node gate.cjs <review-k.md> <risk.json> [--out <risk-gate.json>]
-// Prints {ok, verdict: PASS|FAIL, blocking: [..], matches: [..], judgmentMatches: [{rule, reason}], risky}.
+// Prints {ok, verdict: PASS|FAIL, blocking: [..], owner: [..], matches: [..], judgmentMatches: [{rule, reason}], risky}.
 // Anything it can't parse counts against the design: a missing or malformed VERDICT is a FAIL, and
 // a risk rule the reviewer gave no judgment for counts as a MATCH.
 'use strict';
@@ -15,6 +15,8 @@ function parseReview(md, ruleNames) {
   const verdict = /^VERDICT:\s*PASS\s*$/.test(first) ? 'PASS' : 'FAIL';
   const blocking = lines.filter((l) => /\[blocking\]/i.test(l)).map((l) => l.replace(/^\s*\d+\.\s*/, '').trim());
 
+  // [owner] findings are questions only the owner can answer: the run stops instead of revising.
+  const owner = lines.filter((l) => /\[owner\]/i.test(l)).map((l) => l.replace(/^\s*\d+\.\s*/, '').trim());
   const judged = new Map();
   let inRisk = false;
   for (const l of lines) {
@@ -32,7 +34,8 @@ function parseReview(md, ruleNames) {
   }
   const problems = [];
   if (verdict === 'PASS' && blocking.length) problems.push('VERDICT is PASS but there are [blocking] findings; treated as FAIL.');
-  return { verdict: problems.length ? 'FAIL' : verdict, blocking, judgmentMatches, problems };
+  if (verdict === 'PASS' && owner.length) problems.push('VERDICT is PASS but there are [owner] findings; treated as FAIL.');
+  return { verdict: problems.length ? 'FAIL' : verdict, blocking, owner, judgmentMatches, problems };
 }
 
 if (require.main === module) {
@@ -45,7 +48,7 @@ if (require.main === module) {
     const matches = risk.matches || [];
     const gate = { matches, judgmentMatches: review.judgmentMatches };
     if (args.out) fs.writeFileSync(args.out, JSON.stringify(gate, null, 2));
-    out({ ok: true, verdict: review.verdict, blocking: review.blocking, problems: review.problems, ...gate, risky: matches.length + review.judgmentMatches.length > 0 });
+    out({ ok: true, verdict: review.verdict, blocking: review.blocking, owner: review.owner, problems: review.problems, ...gate, risky: matches.length + review.judgmentMatches.length > 0 });
   } catch (e) {
     fail(e.message);
   }

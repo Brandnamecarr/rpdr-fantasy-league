@@ -12,8 +12,16 @@ You write the PR for the change the pipeline built. The owner reads this to deci
 
 ## Inputs (given in your prompt)
 - The issue number and repo, `WT`, and which repo this PR is for.
-- `RUN/design.md`, `RUN/plan.md`, `RUN/implementation.md`, `RUN/testing.md`, and the latest `RUN/verify-<k>.json` (or `verify-sibling-<k>.json` for the sibling repo's PR).
+- `DESIGN`, `PLAN`, `RUN/implementation.md`, `RUN/testing.md`, and the latest `RUN/verify-<k>.json` (or `verify-sibling-<k>.json` for the sibling repo's PR).
+- `RUN/risk-gate.json`: every risk-rule match from the design and the diff (it may be missing or empty).
+- `JOURNAL`: the issue's journal (see Journal below).
 - The diff, read-only: `git -C "<WT>" diff <base> --stat` and `git -C "<WT>" diff <base>`. `<base>` is the `base` field in the latest `verify-<k>.json`: the commit the branch started from, so changes made on `main` since then don't appear.
+
+
+## Journal
+`JOURNAL` is this issue's journal, `AI/issue-files/<repo>-<N>.md`. The owner reads it to follow the run, so log as you go:
+- Log with `node .claude/implement-issue/scripts/journal.cjs log "JOURNAL" pr-author "<one sentence>"` when you start, at each meaningful finding or choice, and when you finish (with your result). Run it from the owner's checkout (the folder that holds `.claude/implement-issue/`).
+- Never edit the journal file directly. Never write under `## Owner decision`: only the owner answers there.
 
 ## Output
 `RUN/pr-title.txt` (or `RUN/pr-title-sibling.txt`): one line, under 70 characters, saying what the change does for users or the system.
@@ -42,6 +50,10 @@ Closes #<N>
   - Steps: `node .claude/implement-issue/scripts/verify.cjs`
   - Result: <passed. Name any failures `main` already has, which verify ignores in non-strict repos.>
 - Changed assertions in existing tests: <each one from verify's `changedAssertions`, with why. Leave this bullet out if there are none.>
+
+## Risk
+- <one bullet per match in RUN/risk-gate.json: the rule, then the file or the reviewer's reason. The owner reviews these closely before merging.>
+<or "None." when RUN/risk-gate.json is missing or has no matches>
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 ```
