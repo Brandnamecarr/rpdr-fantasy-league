@@ -1,0 +1,10 @@
+{
+  "owner": "Brandnamecarr",
+  "aiRoot": "../AI",
+  "issueTimeoutMinutes": 45,
+  "maxBudgetUsdPerIssue": 25,
+  "repos": [
+    { "repo": "rpdr-fantasy-league", "short": "league", "path": "." },
+    { "repo": "rpdr-fantasy-web", "short": "web", "path": "../rpdr-fantasy-web" }
+  ]
+}
