@@ -56,8 +56,9 @@ if (require.main === module) {
         cwd, input: commitMessage(args.title, n, issueRepo, info.full, cfg), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
       });
     }
-    // Plain push of this branch only. Never --force; the guard hook would block it anyway.
-    git(['push', '-u', 'origin', branch], cwd);
+    // This branch only (never main, checked above). --force-with-lease because make-branch rebases a
+    // resumed branch onto origin/main, which rewrites commits already pushed.
+    git(['push', '--force-with-lease', '-u', 'origin', branch], cwd);
 
     if (args['push-only']) { out({ ok: true, branch, pushed: true, pr: null }); process.exit(0); }
 
