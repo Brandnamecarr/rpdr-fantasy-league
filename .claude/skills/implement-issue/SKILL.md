@@ -16,9 +16,9 @@ This skill often runs headless (`claude -p`, started by `/work-backlog`). **Neve
 
 - `ARGS` = `$ARGUMENTS`. `N` is the issue number. `--issue-repo owner/repo` is given when the issue lives in another repo (a web-side run for a league issue). Otherwise the issue repo is this repo.
 - Run from the owner's checkout of `rpdr-fantasy-league` or `rpdr-fantasy-web` (the folder that contains `.claude/implement-issue/`). `S` = `node .claude/implement-issue/scripts`. `J` = `node .claude/implement-issue/scripts/journal.cjs`.
-- `RUN` = the absolute path of `.claude/implement-issue/runs/<N>`. Create it. It's gitignored scratch space for `issue.json`, reviews, verify results, testing notes and PR drafts.
 - `SHORT` = `repos.<issue repo name>.short` in `.claude/implement-issue/config.json` (`league` or `web`).
 - `DESIGN`, `PLAN`, `JOURNAL` = the absolute paths of `AI/plan-files/<SHORT>-<N>.md`, `AI/code-plans/<SHORT>-<N>.md` and `AI/issue-files/<SHORT>-<N>.md`. Get them with `node -e "const l=require('./.claude/implement-issue/scripts/lib.cjs');console.log(JSON.stringify(l.aiPaths('<SHORT>',<N>)))"` (fields `design`, `plan`, `journal`). The owner reads these files; they are the run's record.
+- `RUN` = the absolute path of `AI/runs/<SHORT>-<N>/` (field `run` of the same command). Create it. It's scratch space for `issue.json`, reviews, verify results, testing notes and PR drafts. Never put it under `.claude/`: headless runs can't write files there.
 - `IR` = `--issue-repo <owner/repo>`. Pass it to every `ready-check`, `state` and `open-pr` call when it was given.
 - Paths here contain spaces, so **always wrap every path in double quotes** in commands.
 - Every script prints JSON. Read `ok` and the other fields; don't parse the prose.

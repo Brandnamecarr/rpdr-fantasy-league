@@ -6,6 +6,8 @@
 // specs/2026-12-04-work-backlog-design.md (owner's workspace). Prints one line per event:
 //   ▶ started   ✔ PR opened   ⏸ needs the owner / waiting   ✖ failed   ⌛ timed out   · dry run / skip
 // Ctrl+C once: finish the current issue, then stop. Twice: kill it too.
+// On macOS it holds `caffeinate -i` for its own lifetime, so idle sleep can't freeze a run (time asleep
+// still counts against the per-issue time limit).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -258,7 +260,19 @@ function repoLive({ onMain, inCheckout }) {
   return { live: true, reason: null };
 }
 
-module.exports = { runLoop, killTree, spawnArgs, questionOf, stopRequested, superviseChild, installSignalHandlers, repoLive };
+// macOS only: block idle sleep until process `pid` exits (`-w`), so a crash can't leave it running.
+// Returns the caffeinate child, or null when there is nothing to do or it can't start.
+function keepAwake(pid, { platform = process.platform, spawn = childProcess.spawn } = {}) {
+  if (platform !== 'darwin') return null;
+  try {
+    const child = spawn('caffeinate', ['-i', '-w', String(pid)], { stdio: 'ignore' });
+    child.on('error', () => {}); // no caffeinate: run anyway, just without the sleep guard
+    child.unref();
+    return child;
+  } catch { return null; }
+}
+
+module.exports = { runLoop, killTree, spawnArgs, questionOf, stopRequested, superviseChild, installSignalHandlers, repoLive, keepAwake };
 
 if (require.main === module) {
   const { parseArgs, mainRoot } = require('../implement-issue/scripts/lib.cjs');
@@ -271,6 +285,7 @@ if (require.main === module) {
   const stopState = { stop: false, killCurrent: () => {} };
   installSignalHandlers(process, stopState);
   const assumeLive = typeof args['assume-live'] === 'string' ? args['assume-live'].split(',') : [];
+  if (!args['dry-run']) keepAwake(process.pid);
   runLoop(realDeps(config, { assumeLive, stopState }), { config, dryRun: Boolean(args['dry-run']) })
     .then(() => process.exit(0))
     .catch((e) => { process.stderr.write(`work-backlog: ${e.stack || e.message}\n`); process.exit(1); });
