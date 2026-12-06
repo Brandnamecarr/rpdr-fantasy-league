@@ -43,4 +43,8 @@ router.get('/tables/:table',       protectAdmin, adminController.getAdminTableRe
 router.post('/workflows/execute',            protectAdmin, adminController.executeWorkflow);
 router.get('/workflows/status/:executionId', protectAdmin, adminController.getWorkflowStatus);
 
+// Database inspection
+router.get('/schema',              protectAdmin, adminController.getDatabaseSchema);
+router.get('/table/:name',         protectAdmin, adminController.getTableRecords);
+
 export default router;

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import * as bcrypt from 'bcrypt';
+import { Prisma } from '@prisma/client';
 import prisma from '../db/prisma.client';
 import logger from '../util/logger/LoggerImpl';
 import * as leagueOpsService from '../services/leagueOps.service';
@@ -17,6 +18,22 @@ const parseDateField = (value?: string): Date | undefined => {
     if (!month || !day || !year) return undefined;
     return new Date(year, month - 1, day);
 };
+
+// Doc: Exact Postgres table names (case-sensitive) that may be accessed via the schema and table-record endpoints.
+const TABLE_WHITELIST = [
+    'User', 'League', 'Roster', 'Notification', 'Queen',
+    'ActiveSeasons', 'Bracket', 'FanSurvey', 'FanSurveyData',
+    'SeasonFinaleResponse', 'EpisodeResult',
+] as const;
+
+type TableName = typeof TABLE_WHITELIST[number];
+
+interface SchemaRow {
+    table_name: string;
+    column_name: string;
+    data_type: string;
+    is_nullable: string;
+}
 
 // Doc: Returns all users (id, email, displayName, createdAt) — passwords excluded.
 // Doc: Route: GET /admin/users
@@ -319,6 +336,79 @@ export const computeSeasonFinale = async (req: Request, res: Response) => {
     } catch (error) {
         logger.error('Admin.Controller.ts: computeSeasonFinale() - unexpected error', { error });
         return res.status(500).json({ Error: 'Error computing season finale results' });
+    }
+};
+
+// Doc: Returns column metadata (column_name, data_type, is_nullable) for every whitelisted application table,
+// Doc: queried from information_schema.columns and grouped into an object keyed by table name.
+// Doc: Route: GET /admin/schema  (protected by protectAdmin)
+export const getDatabaseSchema = async (_req: Request, res: Response) => {
+    logger.info('Admin.Controller.ts: getDatabaseSchema() - fetching information_schema columns');
+
+    try {
+        // Doc: Embed the whitelist as a literal ARRAY in the SQL — it is hardcoded and carries no injection risk.
+        const rows = await prisma.$queryRaw<SchemaRow[]>(
+            Prisma.sql`SELECT table_name, column_name, data_type, is_nullable
+                       FROM information_schema.columns
+                       WHERE table_schema = 'public'
+                         AND table_name = ANY(ARRAY[${Prisma.raw(TABLE_WHITELIST.map(t => `'${t}'`).join(','))}])
+                       ORDER BY table_name, ordinal_position`
+        );
+
+        // Doc: Group flat rows into { TableName: [ { column_name, data_type, is_nullable }, ... ] }
+        const schema: Record<string, Omit<SchemaRow, 'table_name'>[]> = {};
+        for (const row of rows) {
+            if (!schema[row.table_name]) schema[row.table_name] = [];
+            schema[row.table_name].push({
+                column_name: row.column_name,
+                data_type:   row.data_type,
+                is_nullable: row.is_nullable,
+            });
+        }
+
+        logger.info('Admin.Controller.ts: getDatabaseSchema() - complete', { tableCount: Object.keys(schema).length });
+        return res.status(200).json(schema);
+    } catch (error) {
+        logger.error('Admin.Controller.ts: getDatabaseSchema() - failed', { error });
+        return res.status(500).json({ Error: 'Failed to fetch database schema' });
+    }
+};
+
+// Doc: Returns all records for the named whitelisted table as a plain array.
+// Doc: For the User table only id, email, displayName, and createdAt are returned — password is excluded.
+// Doc: Returns 400 { Error: "Unknown table: <name>" } if :name is not in the whitelist.
+// Doc: Route: GET /admin/table/:name  (protected by protectAdmin)
+export const getTableRecords = async (req: Request, res: Response) => {
+    const { name } = req.params;
+
+    if (!(TABLE_WHITELIST as readonly string[]).includes(name)) {
+        return res.status(400).json({ Error: `Unknown table: ${name}` });
+    }
+
+    logger.info('Admin.Controller.ts: getTableRecords() - fetching table', { name });
+
+    try {
+        // Doc: One entry per whitelisted table — User omits password; all others return every column.
+        const tableMap: Record<TableName, () => Promise<unknown[]>> = {
+            User:                 () => prisma.user.findMany({ select: { id: true, email: true, displayName: true, createdAt: true } }),
+            League:               () => prisma.league.findMany(),
+            Roster:               () => prisma.roster.findMany(),
+            Notification:         () => prisma.notification.findMany(),
+            Queen:                () => prisma.queen.findMany(),
+            ActiveSeasons:        () => prisma.activeSeasons.findMany(),
+            Bracket:              () => prisma.bracket.findMany(),
+            FanSurvey:            () => prisma.fanSurvey.findMany(),
+            FanSurveyData:        () => prisma.fanSurveyData.findMany(),
+            SeasonFinaleResponse: () => prisma.seasonFinaleResponse.findMany(),
+            EpisodeResult:        () => prisma.episodeResult.findMany(),
+        };
+
+        const records = await tableMap[name as TableName]();
+        logger.info('Admin.Controller.ts: getTableRecords() - complete', { name, count: records.length });
+        return res.status(200).json(records);
+    } catch (error) {
+        logger.error('Admin.Controller.ts: getTableRecords() - failed', { error });
+        return res.status(500).json({ Error: `Failed to fetch records for table: ${name}` });
     }
 };
 
