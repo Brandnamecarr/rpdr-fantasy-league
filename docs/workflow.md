@@ -140,11 +140,11 @@ Agents may add or upgrade npm packages; the PR lists each one. All agents run Cl
 
 In `rpdr-fantasy-league`, run `/work-backlog` in Claude Code to take every eligible `ready-for-dev` issue in league and web to a PR, one at a time. It exits when nothing eligible is left. `/work-backlog --dry-run` lists what would run and what's skipped, without starting anything.
 
-- **One issue at a time.** Each runs as a headless `claude -p "/implement-issue <N>"` in its own repo, with a 45-minute limit and a $25 budget cap (`.claude/work-backlog/config.json`). League issues go first, oldest first.
+- **One issue at a time.** Each runs as a headless `claude -p "/implement-issue <N>"` in its own repo, with a 45-minute limit and a $25 budget cap (`.claude/work-backlog/config.json`). League issues go first, oldest first. On macOS the loop holds `caffeinate -i` while it runs, so the Mac doesn't idle-sleep mid-issue. Time asleep would still count against the 45 minutes.
 - **Eligible:** open, labeled `ready-for-dev`, not `type: epic`, with no open PR that closes it, and not already tried in this run. Its journal is missing, or says `running`, `failed` or `timed out` (retried once per run), or `needs owner` with a decision written under `## Owner decision`.
 - **Never touched:** issues without `ready-for-dev`, and issues waiting on an owner decision. `rpdr-fantasy-ios-app` is out of scope.
 - **Watch-only:** a repo whose `main` doesn't have `/implement-issue` yet is listed in the summary but not run.
-- **Files:** `AI/plan-files/` (designs), `AI/code-plans/` (implementation plans), `AI/issue-files/` (journals), and `AI/runs/` (raw run output and one summary table per run).
+- **Files:** `AI/plan-files/` (designs), `AI/code-plans/` (implementation plans), `AI/issue-files/` (journals), and `AI/runs/` (raw run output, one summary table per run, and each issue's scratch files in `AI/runs/<repo>-<N>/`).
 - **Stopping:** say "stop" to the session (it creates `AI/runs/STOP`), or press Ctrl+C in a terminal. The issue in progress finishes first.
 
 ## Enforcement

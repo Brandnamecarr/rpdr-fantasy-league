@@ -163,3 +163,14 @@ test('stopRequested: the flag or a STOP file in AI/runs', () => {
   assert.strictEqual(stopRequested({ stop: true }, 'AI/runs/STOP', () => false), true);
   assert.strictEqual(stopRequested({ stop: false }, 'AI/runs/STOP', (p) => p === 'AI/runs/STOP'), true);
 });
+
+test('keepAwake runs caffeinate -i -w <pid> on macOS only', () => {
+  const { keepAwake } = require('../run.cjs');
+  const calls = [];
+  const spawn = (cmd, args) => { calls.push([cmd, args]); return { on() {}, unref() {} }; };
+  assert.strictEqual(keepAwake(42, { platform: 'linux', spawn }), null);
+  assert.strictEqual(keepAwake(42, { platform: 'win32', spawn }), null);
+  assert.ok(keepAwake(42, { platform: 'darwin', spawn }));
+  assert.deepStrictEqual(calls, [['caffeinate', ['-i', '-w', '42']]]);
+  assert.strictEqual(keepAwake(42, { platform: 'darwin', spawn: () => { throw new Error('ENOENT'); } }), null);
+});

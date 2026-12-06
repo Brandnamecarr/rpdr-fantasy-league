@@ -98,6 +98,7 @@ function aiPaths(short, n, cfg = loadConfig()) {
     plan: path.join(root, 'code-plans', name),
     journal: path.join(root, 'issue-files', name),
     runs: path.join(root, 'runs'),
+    run: path.join(root, 'runs', `${short}-${n}`),
   };
 }
 

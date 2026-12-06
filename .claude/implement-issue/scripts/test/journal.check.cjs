@@ -101,4 +101,5 @@ test('aiPaths', () => {
   assert.ok(aiPaths('web', 31).journal.endsWith(path.join('AI', 'issue-files', 'web-31.md')));
   assert.ok(aiPaths('league', 2).design.endsWith(path.join('AI', 'plan-files', 'league-2.md')));
   assert.ok(aiPaths('league', 2).plan.endsWith(path.join('AI', 'code-plans', 'league-2.md')));
+  assert.ok(aiPaths('web', 31).run.endsWith(path.join('AI', 'runs', 'web-31')));
 });
