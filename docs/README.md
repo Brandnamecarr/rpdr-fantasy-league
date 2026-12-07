@@ -27,7 +27,7 @@ npx prisma generate
 npm run dev              # ts-node src/server.ts on PORT (default 3000)
 ```
 
-Build with `npm run build` (output in `dist/`) and start with `npm start`. Jest is configured to read `src/__tests__/`, but that folder doesn't exist yet, so **there are no backend tests**.
+Build with `npm run build` (output in `dist/`) and start with `npm start`. Run tests with `npm test`: Jest reads `src/__tests__/`. Tests mock Prisma and the logger, so they need no database.
 
 `.github/workflows/ci.yml` runs these on every PR and every push to `main`: **Build** (`npx prisma generate` + `npm run build`) and **Test** (`npm test`, skipped until a `src/__tests__/**/*.test.ts` file exists). Both are required checks on `main`; see [workflow.md](workflow.md#branch-protection).
 

@@ -15,5 +15,5 @@ Rules that matter most:
 - Take the caller's identity from `req.user.email`, never from the body or query. Emails are stored UPPERCASE.
 - Any change to a route, response shape, enum or workflow ID must be mirrored in `rpdr-fantasy-web`. See [docs/contracts.md](docs/contracts.md).
 - Never log passwords or tokens. Never commit `.env*` files except `.env.sample`.
-- There are no backend tests. Check that `npm run build` passes after every change.
+- Backend tests are few: Jest runs `src/__tests__/` (`npm test`). Check that `npm run build` and `npm test` pass after every change.
 - If code and docs disagree, trust the code and fix the doc in the same change.

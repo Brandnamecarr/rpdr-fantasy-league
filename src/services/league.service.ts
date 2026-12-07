@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import prisma from "../db/prisma.client";
+import { AvailableLeague, AvailableLeaguesPage } from "../types/api-types";
 import logger from "../util/logger/LoggerImpl";
 
 // Doc: Queries the database for a specific league by name, franchise, and season.
@@ -122,30 +124,60 @@ export const getLeaguesByUser = (email: string) => {
     });
 };
 
-// Doc: Queries all leagues and filters for those with available spots (users.length < maxPlayers).
-// Doc: Args: None
-// Doc: Returns: Promise<League[]> - Array of leagues that can accept more players
-export const getAvailableLeagues = async () => {
-    logger.debug('League.Service.ts: about to get all leagues', {});
+// Doc: Page size limits for searchAvailableLeagues (and its controller's validation).
+export const AVAILABLE_LEAGUES_DEFAULT_PAGE_SIZE = 20;
+export const AVAILABLE_LEAGUES_MAX_PAGE_SIZE = 50;
 
-    const allLeagues = await prisma.league.findMany({
-        select: {
-            id: true,
-            owner: true,
-            leagueName: true,
-            users: true,
-            maxPlayers: true,
-            franchise: true,
-            season: true,
-        },
-    });
+export interface AvailableLeaguesSearch {
+    email: string;
+    q?: string;
+    franchise?: string;
+    season?: number;
+    page: number;
+    pageSize: number;
+}
 
-    const availableLeagues = allLeagues.filter(league => {
-        return league.users.length < league.maxPlayers;
-    });
+// Doc: Escapes LIKE wildcards so a search for "100%" or "a_b" matches those characters literally.
+const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-    logger.debug('League.Service.ts: getAvailableLeagues() - filtered available leagues', {total: allLeagues.length, available: availableLeagues.length});
-    return availableLeagues;
+// Doc: Searches leagues that still have a spot, newest first, one page at a time. Filters run in
+// Doc: SQL (Prisma can't compare users' length with maxPlayers in a where), so the database only
+// Doc: returns the requested page. Leaves out leagues the caller owns or plays in (emails compared
+// Doc: case-insensitively). q matches leagueName case-insensitively, wildcards taken literally.
+// Doc: Never returns emails: member count and spots left replace users, and the owner's
+// Doc: displayName (null if unset) replaces owner.
+export const searchAvailableLeagues = async ({ email, q, franchise, season, page, pageSize }: AvailableLeaguesSearch): Promise<AvailableLeaguesPage> => {
+    logger.debug('League.Service.ts: searchAvailableLeagues() - searching', { q, franchise, season, page, pageSize });
+
+    const caller = email.toUpperCase();
+    const playerCount = Prisma.sql`COALESCE(array_length(l."users", 1), 0)`;
+    const conditions = [
+        Prisma.sql`${playerCount} < l."maxPlayers"`,
+        Prisma.sql`UPPER(l."owner") <> ${caller}`,
+        Prisma.sql`NOT EXISTS (SELECT 1 FROM unnest(l."users") AS member WHERE UPPER(member) = ${caller})`,
+    ];
+    if (q) conditions.push(Prisma.sql`l."leagueName" ILIKE ${`%${escapeLike(q)}%`}`);
+    if (franchise) conditions.push(Prisma.sql`l."franchise" = ${franchise}`);
+    if (season !== undefined) conditions.push(Prisma.sql`l."season" = ${season}`);
+    const where = Prisma.join(conditions, ' AND ');
+
+    const [rows, counts] = await prisma.$transaction([
+        prisma.$queryRaw<Omit<AvailableLeague, 'spotsLeft'>[]>`
+            SELECT l."id", l."leagueName", l."franchise", l."season", l."maxPlayers", l."maxQueensPerTeam",
+                   ${playerCount}::int AS "playerCount", u."displayName" AS "ownerDisplayName"
+            FROM "League" l
+            LEFT JOIN "User" u ON UPPER(u."email") = UPPER(l."owner")
+            WHERE ${where}
+            ORDER BY l."createdAt" DESC, l."id" DESC
+            LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+        prisma.$queryRaw<{ total: number }[]>`
+            SELECT COUNT(*)::int AS "total" FROM "League" l WHERE ${where}`,
+    ]);
+
+    const leagues = rows.map((row) => ({ ...row, spotsLeft: row.maxPlayers - row.playerCount }));
+    const total = counts[0]?.total ?? 0;
+    logger.debug('League.Service.ts: searchAvailableLeagues() - found', { total, returned: leagues.length });
+    return { leagues, total, page, pageSize };
 };
 
 // Doc: Queries LeagueHistory for every archived league the user was a part of. A league only ever
@@ -230,24 +262,4 @@ export const getLeaguesByFranchiseAndSeason = (franchise: string, season: number
     return prisma.league.findMany({
         where: { franchise, season },
     });
-};
-
-// Doc: Queries leagues by franchise and season, then filters for those with available spots.
-// Doc: Args: franchise (string) - The franchise name, season (number) - The season number
-// Doc: Returns: Promise<League[]> - Array of available leagues matching franchise and season
-export const getAvailByFranAndSeason = async (franchise: string, season: number) => {
-    logger.debug('League.Service.ts: getAvailByFranAndSeason() - fetching available leagues', {franchise, season});
-    const allLeagues = await prisma.league.findMany({
-        where: {
-            franchise: franchise,
-            season: season,
-        },
-    }); // load all leagues in franchise and season //
-
-    const availableLeagues = allLeagues.filter(league => {
-        return league.users.length < league.maxPlayers;
-    });
-
-    logger.debug('League.Service.ts: getAvailByFranAndSeason() - filtered results', {franchise, season, total: allLeagues.length, available: availableLeagues.length});
-    return availableLeagues;
 };

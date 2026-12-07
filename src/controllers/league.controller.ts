@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import * as leagueService from "../services/league.service";
 import logger from "../util/logger/LoggerImpl";
 import { isOverFreeLeagueLimit } from "../services/subscription.service";
-import { CreateLeagueInput } from "../types/api-types";
+import { AuthRequest, CreateLeagueInput } from "../types/api-types";
 
 // Doc: Retrieves a specific league record by league name, franchise, and season.
 // Doc: Args: req (Request) - Express request object with body containing {leagueName: string, franchise: string, season: number}, res (Response) - Express response object
@@ -91,18 +91,50 @@ export const createLeague = async (req: Request<unknown, unknown, CreateLeagueIn
     }
 };
 
-// Doc: Fetches all leagues that have available spots (where length of users < maxPlayers).
-// Doc: Args: req (Request) - Express request object, res (Response) - Express response object
-// Doc: Route: Likely GET /leagues/available
-export const getAvailableLeagues = async (req: Request, res: Response) => {
-    logger.debug('League.Controller.ts: getAvailableLeagues() ', {});
+// Doc: Reads an optional positive-integer query param. Returns undefined when absent, null when invalid.
+const readPositiveInt = (value: unknown): number | undefined | null => {
+    if (value === undefined || value === '') return undefined;
+    if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+    const n = Number(value);
+    return n >= 1 ? n : null;
+};
+
+// Doc: Searches leagues with a spot left that the caller isn't already in, one page at a time.
+// Doc: Query: q (name contains, case-insensitive), franchise, season, page (default 1),
+// Doc: pageSize (default 20, max 50). 400 on a bad param. Returns AvailableLeaguesPage, with no emails.
+export const getAvailableLeagues = async (req: AuthRequest, res: Response) => {
+    const email = req.user!.email;
+    const { q, franchise } = req.query;
+    const season = readPositiveInt(req.query.season);
+    const pageParam = readPositiveInt(req.query.page);
+    const pageSizeParam = readPositiveInt(req.query.pageSize);
+
+    if (season === null || pageParam === null || pageSizeParam === null
+        || (q !== undefined && typeof q !== 'string') || (franchise !== undefined && typeof franchise !== 'string')) {
+        logger.error('League.Controller.ts: getAvailableLeagues() - invalid query', { query: req.query });
+        return res.status(400).json({ Error: 'q and franchise must be text; season, page and pageSize must be positive whole numbers' });
+    }
+    const page = pageParam ?? 1;
+    const pageSize = pageSizeParam ?? leagueService.AVAILABLE_LEAGUES_DEFAULT_PAGE_SIZE;
+    if (pageSize > leagueService.AVAILABLE_LEAGUES_MAX_PAGE_SIZE) {
+        logger.error('League.Controller.ts: getAvailableLeagues() - pageSize too large', { pageSize });
+        return res.status(400).json({ Error: `pageSize can be at most ${leagueService.AVAILABLE_LEAGUES_MAX_PAGE_SIZE}` });
+    }
+
     try {
-        const response = await leagueService.getAvailableLeagues();
-        logger.debug('League.Controller.ts: got payload from database ', {payload: response});
-        res.status(200).json(response);
-    } catch(error) {
-        logger.error('League.Controller.ts: Error creating league: ', {error: error});
-        res.status(500).json({Error: error});
+        const result = await leagueService.searchAvailableLeagues({
+            email,
+            q: q?.trim() || undefined,
+            franchise: franchise?.trim() || undefined,
+            season,
+            page,
+            pageSize,
+        });
+        logger.debug('League.Controller.ts: getAvailableLeagues() - returning page', { total: result.total, page, pageSize });
+        return res.status(200).json(result);
+    } catch (error) {
+        logger.error('League.Controller.ts: getAvailableLeagues() - unexpected error', { error });
+        return res.status(500).json({ Error: 'Unable to load available leagues' });
     }
 };
 
@@ -121,29 +153,5 @@ export const getInactiveLeaguesByUser = async (req: Request, res: Response) => {
     } catch (error) {
         logger.error('League.Controller.ts: error in getInactiveLeaguesByUser(): ', { error });
         res.status(500).json({ Error: `Error completing getInactiveLeaguesByUser for ${email}` });
-    }
-};
-
-// Doc: Fetches available leagues filtered by specific franchise and season.
-// Doc: Args: req (Request) - Express request object with query parameters franchise (string) and season (number), res (Response) - Express response object
-// Doc: Route: Likely GET /leagues/available?franchise=US&season=16
-export const getAvailByFranAndSeason = async (req: Request, res: Response) => {
-    const franchise = req.query.franchise as string || undefined;
-    const seasonParam = req.query.season as string || undefined;
-
-    let season: number = Number(seasonParam) || -1;
-    if(!franchise || season === -1) {
-        logger.error('League.Controller.ts: Invalid arguments provided: ', {franchise:franchise, season:season});
-        return res.status(400).json({Error: `Invalid args provided in query`});
-    }
-    try {
-        let leagues = await leagueService.getAvailByFranAndSeason(franchise, season);
-        if(!leagues) {
-            return res.status(404).json({Error: `Unable to find available leagues for ${franchise} and ${season}`});
-        }
-        res.status(200).json(leagues);
-    } catch(error) {
-        logger.error('League.Controller.ts: getAvailByFranAndSeason() -> error getting avail leagues');
-        res.status(500).json({Error: error, Desc: `Failed to get by ${franchise} and ${season}`});
     }
 };

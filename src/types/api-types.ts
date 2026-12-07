@@ -239,3 +239,25 @@ export interface SubscriptionStatus {
 export interface RestoreFromBackupBody {
     date?: string;
 }
+
+// Doc: One league in GET /league/getAvailableLeagues. Never carries member or owner emails:
+// Doc: playerCount/spotsLeft replace the users list, and ownerDisplayName is null when the owner has none.
+export interface AvailableLeague {
+    id: number;
+    leagueName: string;
+    franchise: string;
+    season: number;
+    maxPlayers: number;
+    maxQueensPerTeam: number;
+    playerCount: number;
+    spotsLeft: number;
+    ownerDisplayName: string | null;
+}
+
+// Doc: Response of GET /league/getAvailableLeagues: one page of matches plus the total match count.
+export interface AvailableLeaguesPage {
+    leagues: AvailableLeague[];
+    total: number;
+    page: number;
+    pageSize: number;
+}
