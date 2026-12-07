@@ -13,6 +13,7 @@ You write the PR for the change the pipeline built. The owner reads this to deci
 ## Inputs (given in your prompt)
 - The issue number and repo, `WT`, and which repo this PR is for.
 - `RUN/design.md`, `RUN/plan.md`, `RUN/implementation.md`, `RUN/testing.md`, and the latest `RUN/verify-<k>.json` (or `verify-sibling-<k>.json` for the sibling repo's PR).
+- `RUN/risk-gate.json`: the risk rules the design (and, if the diff check added any, the diff) matched.
 - The diff, read-only: `git -C "<WT>" diff <base> --stat` and `git -C "<WT>" diff <base>`. `<base>` is the `base` field in the latest `verify-<k>.json`: the commit the branch started from, so changes made on `main` since then don't appear.
 
 ## Output
@@ -43,11 +44,15 @@ Closes #<N>
   - Result: <passed. Name any failures `main` already has, which verify ignores in non-strict repos.>
 - Changed assertions in existing tests: <each one from verify's `changedAssertions`, with why. Leave this bullet out if there are none.>
 
+## Risk
+- <one bullet per rule in risk-gate.json's `matches` and `judgmentMatches`: the rule, then the file or reason, then what the change does there. Leave the whole section out if risk-gate.json has no matches.>
+
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 ```
 
 Rules:
 - Every checkbox is `[x]`. Only criteria that testing.md marks met get one. The pipeline doesn't open a PR otherwise.
+- The pipeline no longer stops for approval on risky changes, so the `## Risk` section is where the owner learns about them. Never leave out a match.
 - Never include secrets, tokens or `.env` values.
 
 End with one line: `PR WRITTEN: RUN/pr.md`.

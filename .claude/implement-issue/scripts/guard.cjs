@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // PreToolUse hook for Bash/PowerShell. Blocks what docs/workflow.md forbids agents to do:
 // pushing to main/master, force-pushing, deleting remote branches, merging PRs, and adding the
-// owner-only labels (ready-for-dev, skip-issue-check, design-approved).
+// owner-only labels (ready-for-dev, skip-issue-check).
 // Exit 2 + stderr blocks the call. This is defense in depth on top of permissions.deny and
 // branch protection, not a sandbox: it parses common command shapes, not every possible one.
 // It only sees commands run through the Bash/PowerShell tools; the pipeline's own scripts
@@ -183,7 +183,7 @@ function checkAnyProgram(seg, ownerOnly) {
 
 // opts: { cwd, branchOf(dir) -> branch|null, ownerOnlyLabels: string[] }
 function checkCommand(cmd, opts = {}) {
-  const ownerOnly = (opts.ownerOnlyLabels || ['ready-for-dev', 'skip-issue-check', 'design-approved']).map((l) => l.toLowerCase());
+  const ownerOnly = (opts.ownerOnlyLabels || ['ready-for-dev', 'skip-issue-check']).map((l) => l.toLowerCase());
   const branchOf = opts.branchOf || (() => null);
   let cwd = opts.cwd || process.cwd();
   const segs = segments(tokenize(String(cmd || '')));
