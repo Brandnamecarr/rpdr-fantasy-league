@@ -23,7 +23,7 @@ router.post("/weeklyUpdate", requireAdmin, leagueOpsController.weeklyUpdate);
 router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
 // Doc: POST /leagueOps/addUserToLeague - Adds a user to an existing league (body: {username, teamName, leagueName, queens, franchise, season})
 router.post('/addUserToLeague', leagueOpsController.addUserToLeague);
-// Doc: POST /leagueOps/removeUserFromLeague - Removes a user from a league (body: {email, leagueName, franchise, season})
+// Doc: POST /leagueOps/removeUserFromLeague - League owner only: removes a member and deletes their roster (body: {email, leagueName, franchise, season})
 router.post('/removeUserFromLeague', leagueOpsController.removeUserFromLeague);
 // Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {email, token, leagueName})
 router.post("/getAllLeagueRosters", leagueOpsController.getAllRostersByLeague);
