@@ -17,7 +17,6 @@
 - `removeUserFromLeague` removes the email from `League.users` but **leaves their `Roster` row behind** (there's a TODO in the code).
 - **Archiving a season (setting it `INACTIVE`) can't be undone** and deletes that season's fan surveys for good.
 - The Prisma enum `ActivityStatus` includes `UPCOMING`; the web's copy doesn't.
-- **Database backups leave out some tables.** `buildDatabaseDump()` in `admin.service.ts` (used by `GET /admin/dump` and the Database Backup workflow) has a hardcoded table list that skips `Membership`, `LeagueJoinRequest`, `WorkflowExecutionResults` and `SiteVisit`. The admin Database tab's `TABLE_REGISTRY` is a separate list.
 
 ## Scoring
 

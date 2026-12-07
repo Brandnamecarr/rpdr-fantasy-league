@@ -15,5 +15,5 @@
 3. Read the generated `prisma/migrations/<timestamp>_<name>/migration.sql`. Look for `DROP` statements and for `NOT NULL` columns without a default; either would break production data.
 4. Commit `schema.prisma` and the new migration folder together. Never edit a migration that has already been applied.
 5. If the change affects a shape the web uses, update `rpdr-fantasy-web/src/components/utilities/types.ts` too (see [../contracts.md](../contracts.md)).
-6. If you add a table, update `src/services/admin.service.ts` in **two** places: `TABLE_REGISTRY`, so the table appears in the admin Database tab, and `buildDatabaseDump()`/`restoreDatabaseFromDump()`, so backups include it. They're separate hardcoded lists.
+6. If you add or remove a table, add or remove its entry in `DUMP_TABLES` in `src/services/admin.service.ts` (in foreign-key order, parents first) and its key in `DatabaseDumpTables` in `src/types/api-types.ts`, so backups and restores cover it. `npm run build` fails until both match the schema. Separately, add a `TABLE_REGISTRY` entry in the same file if the table should appear in the admin Database tab; that list isn't checked.
 7. Update [../data-model.md](../data-model.md) if the change adds a concept or a new kind of join.

@@ -35,7 +35,6 @@ A request passes through these middlewares in order:
 
 Routes outside any router:
 - `GET /health`: the ALB health check.
-- `GET /track/ping`: an anonymous visit beacon. It upserts a `SiteVisit` row keyed by `(ip, date)`.
 
 Services signal business-rule failures by **throwing string error codes** (e.g. `'LEAGUE_FULL'`, `'NOT_OWNER'`), and the controller maps each code to a 4xx response. "Not found" usually comes back as `null`.
 

@@ -6,7 +6,6 @@ import { exec } from 'child_process';
 import * as os from 'os';
 import logger from '../util/logger/LoggerImpl';
 import { WorkflowDefinition } from '../types/domain-types';
-import { getDailyVisitorCount, getRecentDailyVisitorCounts } from '../services/siteVisit.service';
 
 const BYTES_PER_GB = 1024 ** 3;
 const toGB = (bytes: number): string => (bytes / BYTES_PER_GB).toFixed(2);
@@ -78,24 +77,11 @@ async function checkDiskAndUptime(): Promise<string> {
     return `Disk (/): ${diskLabel} — Instance uptime: ${uptime}, server process uptime: ${processUptime}`;
 }
 
-// Doc: Step 3 — unique daily visitors. A "visit" is a home page load (see app.ts::GET /track/ping,
-// Doc: which upserts a SiteVisit row per (ip, day) once per client per day).
-async function checkDailyVisitors(): Promise<string> {
-    const today = await getDailyVisitorCount();
-    const recent = await getRecentDailyVisitorCounts(7);
-
-    logger.info('InstanceHealthCheck-L3-DailyVisitors: collected metrics', { today, recent });
-
-    const trend = recent.map(({ date, count }) => `${date}: ${count}`).join(', ');
-    return `Unique visitors today: ${today} — Last 7 days: ${trend}`;
-}
-
 export const instanceHealthCheck: WorkflowDefinition = {
     id: 'instance-health-check',
     name: 'Instance Health Check',
     steps: [
         { name: 'InstanceHealthCheck-L1-MemoryAndCpu', run: checkMemoryAndCpu },
         { name: 'InstanceHealthCheck-L2-DiskAndUptime', run: checkDiskAndUptime },
-        { name: 'InstanceHealthCheck-L3-DailyVisitors', run: checkDailyVisitors },
     ],
 };
