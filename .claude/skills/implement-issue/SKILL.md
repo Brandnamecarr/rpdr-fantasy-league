@@ -1,12 +1,12 @@
 ---
 name: implement-issue
-description: Use when asked to implement, build, work on, pick up or start an RPDR Fantasy GitHub issue (rpdr-fantasy-league or rpdr-fantasy-web), when an issue gets ready-for-dev and should become a PR, or when /implement-issue <N> is run, including re-runs after the owner adds design-approved.
+description: Use when asked to implement, build, work on, pick up or start an RPDR Fantasy GitHub issue (rpdr-fantasy-league or rpdr-fantasy-web), when an issue gets ready-for-dev and should become a PR, or when /implement-issue <N> is run, including re-runs after a stop.
 argument-hint: <issue-number> [--issue-repo owner/repo]
 ---
 
 # /implement-issue
 
-Runs the pipeline from a `ready-for-dev` issue to an open PR: design, independent design review, a risk gate, plan, worktree and branch, implement, test, then PR. The design is in `docs/superpowers/specs/2026-11-26-implement-issue-pipeline-design.md` (league).
+Runs the pipeline from a `ready-for-dev` issue to an open PR: design, independent design review, a risk check, plan, worktree and branch, implement, test, then PR. The design is in `docs/superpowers/specs/2026-11-26-implement-issue-pipeline-design.md` (league).
 
 You are the orchestrator. Run the steps below **in order**. Use the Agent tool with the named `subagent_type` for agent steps, and Bash for script steps. Don't do an agent's job yourself, and don't skip a step because the issue looks easy.
 
@@ -27,7 +27,7 @@ Whenever a step says **STOP**:
 2. Run `S/state.cjs comment <N> "RUN/stop.md" IR`.
 3. Tell the user the same thing. End the run.
 
-Never work around a stop. In particular, never add `ready-for-dev`, `skip-issue-check` or `design-approved`, never merge, and never push to `main` or force-push. The guard hook blocks these, and trying is a bug.
+Never work around a stop. In particular, never add `ready-for-dev` or `skip-issue-check`, never merge, and never push to `main` or force-push. The guard hook blocks these, and trying is a bug.
 
 ## Steps
 
@@ -39,10 +39,9 @@ Never work around a stop. In particular, never add `ready-for-dev`, `skip-issue-
 
 | State | Go to |
 |---|---|
-| `design.waiting` is true and `approved` is false | **STOP**: still waiting for the owner to add `design-approved` to the latest design comment. |
 | `pr` is set | Report the PR URL. If the design lists sibling-repo files, do the sibling side (see Cross-repo). Otherwise end. |
 | `remoteBranch` is set, no PR | `S/state.cjs get-design <N> "RUN/design.md" IR`. If `RUN/plan.md` is missing, run step 5. Then step 6 (it resumes the branch), then step 8 with a **fresh** loop count, starting with the tester. |
-| `design` is set (and not waiting, or approved) | `S/state.cjs get-design <N> "RUN/design.md" IR`, then step 5. |
+| `design` is set | `S/state.cjs get-design <N> "RUN/design.md" IR`, then step 5. |
 | Anything else | Step 3. |
 
 **3. Design and review** (at most 2 revision rounds, so 3 reviews in total).
@@ -54,10 +53,9 @@ Never work around a stop. In particular, never add `ready-for-dev`, `skip-issue-
   - If k < 3, spawn `designer` again to revise, pointing it at `RUN/review-<k>.md`.
   - If k = 3 and it still fails: **STOP**, quoting gate's `blocking` findings. On a re-run the design starts fresh, so the owner can edit the issue first.
 
-**4. Risk gate.**
-- `S/state.cjs revoke <N> IR`. A new design always needs a new approval.
+**4. Post the design.**
 - `S/state.cjs post-design <N> "RUN/design.md" --risk "RUN/risk-gate.json" IR`.
-- If gate's `risky` was true (path matches or the reviewer's judgment), **STOP**. The owner reviews the posted design, adds `design-approved`, and runs `/implement-issue <N>` again.
+- A risky design (gate's `risky` true: path matches or the reviewer's judgment) does **not** stop the run. The comment flags the matched rules, and the PR's `## Risk` section repeats them for the owner to review before merging. Go to step 5.
 
 **5. Plan.** Spawn `planner` with N, `RUN` and the repo paths. If `RUN/plan.md` starts with `PLAN-BLOCKED:`, **STOP** with the reason.
 
@@ -74,12 +72,10 @@ Never work around a stop. In particular, never add `ready-for-dev`, `skip-issue-
 - **Diff risk check.** Run `S/risk-check.cjs --diff origin/main --cwd "<WT>" > "RUN/risk-diff.json"`. Collect every match whose `file` isn't in `RUN/design.md`'s `## Files` list (with or without the `<repo>:` prefix). Then:
   - **Some matches aren't covered:**
     - Add those files to `## Files` in `RUN/design.md`, marked `(added during implementation)`.
-    - Write `RUN/risk-gate.json` with those matches.
-    - Run `S/state.cjs revoke <N> IR`.
-    - Run `S/state.cjs post-design <N> "RUN/design.md" --risk "RUN/risk-gate.json" IR`.
-    - Run `S/open-pr.cjs --cwd "<WT>" --issue <N> --title-file "RUN/title.txt" --title-prefix "WIP: " --push-only IR`.
-    - **STOP**: the owner approves the extra files.
-  - **Every match is covered:** run `S/state.cjs status <N> IR`. If `design.waiting` is true and `approved` is false, **STOP** while waiting.
+    - Add those matches to `RUN/risk-gate.json`'s `matches`, keeping the ones already there.
+    - Run `S/state.cjs post-design <N> "RUN/design.md" --risk "RUN/risk-gate.json" IR`, so the issue shows the extra risky files.
+    - Go to step 9. The PR's `## Risk` section lists them.
+  - **Every match is covered:** go to step 9.
 
 **9. PR.**
 - Spawn `pr-author` with `WT`, `RUN` and N.

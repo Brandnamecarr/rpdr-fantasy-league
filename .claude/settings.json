@@ -45,10 +45,8 @@
       "Bash(gh pr merge *)",
       "Bash(gh issue edit * --add-label*ready-for-dev*)",
       "Bash(gh issue edit * --add-label*skip-issue-check*)",
-      "Bash(gh issue edit * --add-label*design-approved*)",
       "Bash(gh pr edit * --add-label*ready-for-dev*)",
-      "Bash(gh pr edit * --add-label*skip-issue-check*)",
-      "Bash(gh pr edit * --add-label*design-approved*)"
+      "Bash(gh pr edit * --add-label*skip-issue-check*)"
     ]
   },
   "hooks": {
