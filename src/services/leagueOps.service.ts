@@ -308,38 +308,50 @@ export const addUserToLeague = async (
     }
 };
 
-// Doc: Removes a user from a league by filtering them out of the users array.
-// Doc: Args: email (string) - User email to remove, league (League) - League object to remove user from
-// Doc: Returns: Promise<void> - TODO: Should also remove the roster record
-export const removeUserFromLeague = async (rawEmail: string, league: League) => {
+// Doc: Removes a member from a league and deletes their roster for it. Both writes run in one transaction,
+// Doc: so a removed member can't keep a scoring roster. The roster's points are deleted with it, not
+// Doc: archived (decided in #119): RosterHistory holds archived seasons only, and nothing shows a removed
+// Doc: member's points. Only the league owner may remove members, and the owner can't remove themselves.
+// Doc: Args: email (string) - member to remove, league (League) - the league, requestingEmail (string) - the caller, from req.user
+// Doc: Throws: 'NOT_OWNER' | 'CANNOT_REMOVE_OWNER' | 'NOT_A_MEMBER'
+// Doc: Returns: Promise<{ email: string, deletedRosters: number }>
+export const removeUserFromLeague = async (rawEmail: string, league: League, rawRequestingEmail: string) => {
     const email = normalizeEmail(rawEmail);
-    logger.info('LeagueOps.Service.ts: removeUserFromLeague() - attempting to remove user', {email, leagueName: league.leagueName});
-    // 1. Check that the player is in the user list
-    let isInUsers: boolean = league.users.includes(email);
+    const requestingEmail = normalizeEmail(rawRequestingEmail);
+    logger.info('LeagueOps.Service.ts: removeUserFromLeague() - attempting to remove user', {email, leagueName: league.leagueName, requestingEmail});
 
-    // 2. Filter the user out of the list of users in the league record
-    if(isInUsers) {
-        const updatedUsersArray = league.users.filter(userEmail => userEmail !== email);
-        let updatePayload = {
-            users: updatedUsersArray,
-        };
-        // 3. Update the table in the database
-        await prisma.league.update({
-            where: {
-                id: league.id,
-            },
-            data: updatePayload,
+    if (league.owner !== requestingEmail) {
+        logger.error('LeagueOps.Service.ts: removeUserFromLeague() - requester is not the owner', {requestingEmail, owner: league.owner});
+        throw new Error('NOT_OWNER');
+    }
+    if (email === league.owner) {
+        logger.error('LeagueOps.Service.ts: removeUserFromLeague() - owner tried to remove themselves', {email, leagueName: league.leagueName});
+        throw new Error('CANNOT_REMOVE_OWNER');
+    }
+
+    const deletedRosters = await prisma.$transaction(async (tx) => {
+        // Doc: Re-read the members inside the transaction so a join that landed after the caller loaded the league isn't undone.
+        const current = await tx.league.findUnique({ where: { id: league.id }, select: { users: true } });
+        if (!current || !current.users.includes(email)) {
+            throw new Error('NOT_A_MEMBER');
+        }
+        await tx.league.update({
+            where: { id: league.id },
+            data: { users: current.users.filter(userEmail => userEmail !== email) },
         });
-        logger.info('LeagueOps.Service.ts: removeUserFromLeague() - user removed from league users array', {email, leagueName: league.leagueName});
-
-        // 4. Remove the corresponding roster record
-        await prisma.roster.deleteMany({
+        const { count } = await tx.roster.deleteMany({
             where: { leagueName: league.leagueName, username: email },
         });
-        logger.info('LeagueOps.Service.ts: removeUserFromLeague() - roster record deleted', {email, leagueName: league.leagueName});
-    } else {
-        logger.error('LeagueOps.Service.ts: removeUserFromLeague() - user not found in league users array', {email, leagueName: league.leagueName});
-    }
+        return count;
+    }).catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'NOT_A_MEMBER') {
+            logger.error('LeagueOps.Service.ts: removeUserFromLeague() - user not found in league users array', {email, leagueName: league.leagueName});
+        }
+        throw error;
+    });
+
+    logger.info('LeagueOps.Service.ts: removeUserFromLeague() - user and roster removed', {email, leagueName: league.leagueName, deletedRosters});
+    return { email, deletedRosters };
 };
 
 // Doc: Creates a pending request for a user to join a league, instead of granting membership

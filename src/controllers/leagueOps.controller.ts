@@ -102,28 +102,34 @@ export const addUserToLeague = async (req: Request<unknown, unknown, AddUserToLe
     }
 };
 
-// Doc: Removes a user from an existing league.
-// Doc: Args: req (Request) - Express request object with body containing {email: string, leagueName: string, franchise: string, season: number}, res (Response) - Express response object
-// Doc: Route: Likely DELETE /league-ops/remove-user or POST /league-ops/remove-user
-export const removeUserFromLeague = async (req: Request<unknown, unknown, RemoveUserFromLeagueBody>, res: Response) => {
+// Doc: Removes a member from a league and deletes their roster. Only the league owner may call it; the
+// Doc: caller comes from the JWT, and `email` in the body is the member to remove.
+// Doc: Body: {email, leagueName, franchise, season}
+// Doc: Route: POST /leagueOps/removeUserFromLeague
+// Doc: Returns: 200 {email, deletedRosters}; 400 missing fields or owner removing themselves; 403 not the owner; 404 league not found or user not a member
+export const removeUserFromLeague = async (req: AuthRequest<RemoveUserFromLeagueBody>, res: Response) => {
     const {email, leagueName, franchise, season} = req.body;
-    logger.info('LeagueOps.Controller.ts: removeUserFromLeague() - request received', {email, leagueName, franchise, season});
+    const requestingEmail = req.user!.email;
+    logger.info('LeagueOps.Controller.ts: removeUserFromLeague() - request received', {email, leagueName, franchise, season, requestingEmail});
+    if (!email || !leagueName || !franchise || season == null) {
+        return res.status(400).json({Error: 'email, leagueName, franchise and season are required'});
+    }
     try {
-        const result = await leagueService.getLeague(leagueName, franchise, season);
-        if(!result) {
+        const league = await leagueService.getLeague(leagueName, franchise, Number(season));
+        if(!league) {
             logger.error('LeagueOps.Controller.ts: removeUserFromLeague() - league not found', {leagueName, franchise, season});
-            return res.status(404).json({
-                "Error": "League not found in database"
-            });
-        } //if //
-        let league:League = result;
-        logger.debug('LeagueOps.Controller.ts: removeUserFromLeague() - found league, calling service', {leagueName: league.leagueName, email});
-        const resp = await leagueOpsService.removeUserFromLeague(email, league);
+            return res.status(404).json({Error: 'League not found in database'});
+        }
+        const resp = await leagueOpsService.removeUserFromLeague(email, league, requestingEmail);
         logger.info('LeagueOps.Controller.ts: removeUserFromLeague() - completed successfully', {email, leagueName});
-        res.status(200).json(resp);
+        return res.status(200).json(resp);
     } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'NOT_OWNER') return res.status(403).json({Error: 'Only the league owner can remove members'});
+        if (code === 'CANNOT_REMOVE_OWNER') return res.status(400).json({Error: 'The league owner cannot be removed from their own league'});
+        if (code === 'NOT_A_MEMBER') return res.status(404).json({Error: `${email} is not a member of ${leagueName}`});
         logger.error('LeagueOps.Controller.ts: removeUserFromLeague() - unexpected error', {email, leagueName, error});
-        res.status(500).json({Error: 'Unable to remove user from league'});
+        return res.status(500).json({Error: 'Unable to remove user from league'});
     }
 };
 

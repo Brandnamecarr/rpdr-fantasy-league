@@ -14,7 +14,6 @@
 - **`League.leagueName` is globally unique**, not per season, so two seasons can't both have a league called "Werk Room".
 - There are no foreign keys between leagues, rosters, queens and users; they're joined by strings. Renaming a queen or user doesn't cascade. See [data-model.md](data-model.md).
 - `Roster` has no unique `(leagueName, username)` constraint, so code has to check membership before inserting. `addUserToLeague` and the join-request approval do this check inside a transaction.
-- `removeUserFromLeague` removes the email from `League.users` but **leaves their `Roster` row behind** (there's a TODO in the code).
 - **Archiving a season (setting it `INACTIVE`) can't be undone** and deletes that season's fan surveys for good.
 - The Prisma enum `ActivityStatus` includes `UPCOMING`; the web's copy doesn't.
 
