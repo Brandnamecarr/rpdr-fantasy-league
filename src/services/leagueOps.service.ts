@@ -608,14 +608,15 @@ export const getRostersByFranchiseAndLeague = (franchise: string, season: number
 // Doc: Creates or updates a FanSurvey record to open a survey window for an episode.
 // Doc: Args: franchise, season, episode, startDate, endDate
 // Doc: Returns: The upserted FanSurvey record
+// Doc: runwayTheme is optional: when omitted, an existing row keeps its theme.
 export const openFanSurvey = async (
-    franchise: string, season: number, episode: number, startDate: Date, endDate: Date
+    franchise: string, season: number, episode: number, startDate: Date, endDate: Date, runwayTheme?: string
 ) => {
-    logger.info('LeagueOps.Service.ts: openFanSurvey() - opening survey', {franchise, season, episode, startDate, endDate});
+    logger.info('LeagueOps.Service.ts: openFanSurvey() - opening survey', {franchise, season, episode, startDate, endDate, runwayTheme});
     return prisma.fanSurvey.upsert({
         where: { franchise_season_episode: { franchise, season, episode } },
-        create: { franchise, season, episode, startDate, endDate },
-        update: { startDate, endDate },
+        create: { franchise, season, episode, startDate, endDate, runwayTheme },
+        update: { startDate, endDate, ...(runwayTheme !== undefined && { runwayTheme }) },
     });
 };
 

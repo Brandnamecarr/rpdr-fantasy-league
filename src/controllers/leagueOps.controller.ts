@@ -197,10 +197,10 @@ export const getRostersByFranchiseAndSeason = async (req: Request, res: Response
 // Doc: Stores an individual fan survey response for a specific episode.
 // Doc: Body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed}
 // Doc: Opens (or updates) a fan survey window for a franchise/season/episode. Called by the tools after copying episode images.
-// Doc: Body: {franchise, season, episode, startDate?, endDate?} — startDate defaults to now, endDate defaults to 7 days from now.
+// Doc: Body: {franchise, season, episode, startDate?, endDate?, runwayTheme?} — startDate defaults to now, endDate defaults to 7 days from now.
 // Doc: Route: POST /leagueOps/openFanSurvey
 export const openFanSurvey = async (req: Request<unknown, unknown, OpenFanSurveyBody>, res: Response) => {
-    const { franchise, season, episode, startDate, endDate } = req.body;
+    const { franchise, season, episode, startDate, endDate, runwayTheme } = req.body;
 
     if (!franchise || !season || !episode) {
         logger.error('LeagueOps.Controller.ts: openFanSurvey() - missing required fields');
@@ -210,10 +210,11 @@ export const openFanSurvey = async (req: Request<unknown, unknown, OpenFanSurvey
     const start = startDate ? new Date(startDate) : new Date();
     const end   = endDate   ? new Date(endDate)   : new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    logger.info('LeagueOps.Controller.ts: openFanSurvey() - request received', { franchise, season, episode, start, end });
+    const theme = typeof runwayTheme === 'string' && runwayTheme.trim() ? runwayTheme.trim() : undefined;
+    logger.info('LeagueOps.Controller.ts: openFanSurvey() - request received', { franchise, season, episode, start, end, runwayTheme: theme });
 
     try {
-        const survey = await leagueOpsService.openFanSurvey(franchise, Number(season), Number(episode), start, end);
+        const survey = await leagueOpsService.openFanSurvey(franchise, Number(season), Number(episode), start, end, theme);
         return res.status(200).json(survey);
     } catch (error) {
         logger.error('LeagueOps.Controller.ts: openFanSurvey() - unexpected error', { error });

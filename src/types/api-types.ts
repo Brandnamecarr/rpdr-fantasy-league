@@ -111,6 +111,7 @@ export interface OpenFanSurveyBody {
     episode: number;
     startDate?: string;
     endDate?: string;
+    runwayTheme?: string;
 }
 
 // Doc: Request body for POST /leagueOps/submitFanSurvey.

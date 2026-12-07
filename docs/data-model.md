@@ -24,7 +24,7 @@ Consequences:
 - **Users:** `User`, which has email unique and uppercased, a bcrypt `password`, an optional `displayName`, and `isAdmin`. `Membership` is one-to-one with `User` and holds the Stripe fields, all unused so far.
 - **Seasons:** `ActiveSeasons` has one row per `(franchise, season)` and carries the status, premiere date, and bracket configuration. `Bracket` has one row per `(franchise, season, bracketName)`, and its `queens[]` holds queen names.
 - **Play:** `League`, `Roster`, `LeagueJoinRequest`.
-- **Results:** `EpisodeResult` has one row per episode. `FanSurvey` is a survey window, and `FanSurveyData` holds one vote per user per survey. `SeasonFinaleResponse` holds one vote per user per season.
+- **Results:** `EpisodeResult` has one row per episode. `FanSurvey` is a survey window for one episode, and holds that episode's `runwayTheme` (saved by LookFinder, null if unknown). The web shows the theme in the survey popup. `FanSurveyData` holds one vote per user per survey. `SeasonFinaleResponse` holds one vote per user per season.
 - **History:** `LeagueHistory` and `RosterHistory` are copies of the live rows. They keep `originalLeagueId`/`originalRecordId` and add `archivedAt`.
 - **Ops:** `Notification`, `WorkflowExecutionResults` (completed workflow runs), and `SiteVisit` (one row per IP per UTC day).
 

@@ -149,9 +149,9 @@ interface EpisodeSection {
     looks: ScrapedLook[];
 }
 
-// Doc: Parses one "Episode N Looks" section out of a Looks-page's rendered HTML: the runway theme,
-// Doc: and each queen's image for that theme (picked out of a 2-3 column look table per queen tab).
-function parseEpisodeSection(html: string, episode: number): EpisodeSection {
+// Doc: Finds the "Episode N Looks" section of a Looks page and reads its runway theme. Throws if the
+// Doc: section or the theme isn't there. Used by parseEpisodeSection() and by Step 3, which saves the theme.
+function findEpisodeSection(html: string, episode: number) {
     const $ = cheerio.load(html);
 
     const heading = $('span.mw-headline')
@@ -179,6 +179,14 @@ function parseEpisodeSection(html: string, episode: number): EpisodeSection {
     if (!runwayTheme) {
         throw new Error(`Runway theme not found for Episode ${episode}`);
     }
+
+    return { $, section, runwayTheme };
+}
+
+// Doc: Parses one "Episode N Looks" section out of a Looks-page's rendered HTML: the runway theme,
+// Doc: and each queen's image for that theme (picked out of a 2-3 column look table per queen tab).
+function parseEpisodeSection(html: string, episode: number): EpisodeSection {
+    const { $, section, runwayTheme } = findEpisodeSection(html, episode);
 
     const tabber = section.find('div.wds-tabber').first();
     if (tabber.length === 0) {
@@ -428,17 +436,34 @@ async function validateQueenImages(input?: WorkflowInput): Promise<string> {
 // Doc: Window (in days) the fan survey stays open for once LookFinder opens it.
 const SURVEY_WINDOW_DAYS = 6;
 
-// Doc: Step 3 — opens (or extends) this episode's FanSurvey window now that its look images are
-// Doc: confirmed uploaded, so fans can submit their weekly picks. Upsert-based (safe to re-run).
-async function openWeeklySurvey(input?: WorkflowInput): Promise<string> {
-    const { franchise, season, episode } = parseLookFinderInput(input);
+// Doc: Reads the episode's runway theme from the wiki again: steps only receive the workflow input, so
+// Doc: Step 1 can't pass it along. Returns undefined (and logs) on failure, since a missing theme
+// Doc: shouldn't stop the survey from opening.
+async function scrapeRunwayTheme({ franchise, season, episode }: LookFinderInput): Promise<string | undefined> {
+    try {
+        const html = await fetchWikiHtml(buildWikiPage(franchise, season));
+        return findEpisodeSection(html, episode).runwayTheme;
+    } catch (error) {
+        logger.warn('LookFinder-L3-OpenSurvey: could not read the runway theme; opening the survey without it', { franchise, season, episode, error });
+        return undefined;
+    }
+}
 
+// Doc: Step 3 — opens (or extends) this episode's FanSurvey window now that its look images are
+// Doc: confirmed uploaded, so fans can submit their weekly picks, and saves the episode's runway theme
+// Doc: on it (FanSurvey.runwayTheme). Upsert-based (safe to re-run).
+async function openWeeklySurvey(input?: WorkflowInput): Promise<string> {
+    const lookFinderInput = parseLookFinderInput(input);
+    const { franchise, season, episode } = lookFinderInput;
+
+    const runwayTheme = await scrapeRunwayTheme(lookFinderInput);
     const startDate = new Date();
     const endDate = new Date(startDate.getTime() + SURVEY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-    await openFanSurvey(franchise, season, episode, startDate, endDate);
+    await openFanSurvey(franchise, season, episode, startDate, endDate, runwayTheme);
 
-    logger.info('LookFinder-L3-OpenSurvey: opened weekly survey', { franchise, season, episode, startDate, endDate });
-    return `Opened the weekly survey for ${franchise} season ${season} episode ${episode} (closes ${endDate.toISOString()}).`;
+    logger.info('LookFinder-L3-OpenSurvey: opened weekly survey', { franchise, season, episode, startDate, endDate, runwayTheme });
+    const themeNote = runwayTheme ? ` with runway theme "${runwayTheme}"` : ' (runway theme not found)';
+    return `Opened the weekly survey for ${franchise} season ${season} episode ${episode}${themeNote} (closes ${endDate.toISOString()}).`;
 }
 
 export const lookFinder: WorkflowDefinition = {

@@ -193,6 +193,8 @@ model FanSurvey {
   startDate DateTime
   endDate   DateTime
   computed  Boolean         @default(false)
+  // Doc: Runway theme for the episode (e.g. "It's Giving Crowned Queen"), saved by LookFinder; null if unknown
+  runwayTheme String?
 
   responses FanSurveyData[]
 
