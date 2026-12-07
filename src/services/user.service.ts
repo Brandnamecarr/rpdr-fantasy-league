@@ -27,7 +27,7 @@ export const getAllEmails = () => {
 
 // Doc: Creates a new user record in the database with email and hashed password.
 // Doc: Args: email (string) - User's email address, password (string) - User's hashed password
-// Doc: Returns: Promise<User> - The created user record
+// Doc: Returns: Promise<Omit<User, 'password'>> - The created user record, without the password hash
 export const createUser = (email: string, password: string, displayName?: string | null) => {
     const normalizedEmail = email.toUpperCase();
     logger.debug('User.Service.ts: creating user: ', {email: normalizedEmail});
@@ -36,7 +36,9 @@ export const createUser = (email: string, password: string, displayName?: string
             email: normalizedEmail,
             password: password,
             ...(displayName ? { displayName } : {}),
-        }
+        },
+        // Doc: Explicit select: POST /users/create returns this record, so never include the password hash.
+        select: { id: true, email: true, displayName: true, isAdmin: true, createdAt: true },
     });
 };
 
