@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { findLatestDesign, isApproved, designComment, statusComment, extractDesign, isRisky, trustedAuthors, DESIGN_RE } = require('../state.cjs');
+const { findLatestDesign, designComment, statusComment, extractDesign, isRisky, trustedAuthors, DESIGN_RE } = require('../state.cjs');
 
 const LABEL = 'design-approved';
 const c1 = { id: 1, created_at: '2026-11-26T10:00:00Z', body: designComment('first').body };
@@ -13,26 +13,6 @@ test('findLatestDesign picks the newest marked comment and ignores others', () =
   assert.strictEqual(d.id, 2);
   assert.match(d.sha, /^[0-9a-f]{12}$/);
   assert.strictEqual(findLatestDesign([plain]), null);
-});
-
-test('approval must come after the latest design', () => {
-  const d = findLatestDesign([c1, c2]);
-  const before = [{ event: 'labeled', label: { name: LABEL }, created_at: '2026-11-26T11:00:00Z' }];
-  const after = [{ event: 'labeled', label: { name: LABEL }, created_at: '2026-11-26T12:30:00Z' }];
-  assert.strictEqual(isApproved(d, before, [{ name: LABEL }], LABEL), false);
-  assert.strictEqual(isApproved(d, after, [{ name: LABEL }], LABEL), true);
-});
-
-test('approval is false once the label has been removed', () => {
-  const d = findLatestDesign([c1]);
-  const ev = [{ event: 'labeled', label: { name: LABEL }, created_at: '2026-11-26T11:00:00Z' }];
-  assert.strictEqual(isApproved(d, ev, [{ name: 'ready-for-dev' }], LABEL), false);
-});
-
-test('approval is false with no design or a different label', () => {
-  const ev = [{ event: 'labeled', label: { name: 'ready-for-dev' }, created_at: '2026-11-27T00:00:00Z' }];
-  assert.strictEqual(isApproved(null, ev, [LABEL], LABEL), false);
-  assert.strictEqual(isApproved(findLatestDesign([c1]), ev, [LABEL], LABEL), false);
 });
 
 test('designComment lists risk matches and the approval instruction', () => {

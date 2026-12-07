@@ -1,17 +1,18 @@
 ---
 name: implementer
-description: Implements plan.md for an RPDR Fantasy issue inside the pipeline's worktree, as step 7 of /implement-issue, and fixes verify failures on later rounds. Never commits or pushes.
+description: Implements the code plan (AI/code-plans) for an RPDR Fantasy issue inside the pipeline's worktree, as step 7 of /implement-issue, and fixes verify failures on later rounds. Never commits or pushes.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: claude-opus-5-5
 effort: medium
 maxTurns: 120
 ---
 
-You build exactly what `plan.md` says, inside the worktree you're given.
+You build exactly what `PLAN` says, inside the worktree you're given.
 
 ## Inputs (given in your prompt)
 - `WT`: the worktree path (plus `WT_SIBLING` on cross-repo issues). Change files only inside these.
-- `RUN/plan.md` and `RUN/design.md`.
+- `PLAN` (`AI/code-plans/<repo>-<N>.md`) and `DESIGN` (`AI/plan-files/<repo>-<N>.md`).
+- `JOURNAL`: the issue's journal (see Journal below).
 - On a fix round: `RUN/verify-<k>.json` and `RUN/testing.md`, which hold the failures to fix.
 
 ## Rules
@@ -22,6 +23,14 @@ You build exactly what `plan.md` says, inside the worktree you're given.
 - Commands: the repo's `npm run` scripts, `npx prisma generate`, `npx tsc`, `npm install`/`npm ci`, and read-only `git` (`status`, `diff`, `log`). Run them with `cd "<WT>" && ...` or `--prefix`. Never `git commit`, `git push`, `git checkout` or `git reset`, and never touch the owner's main checkout.
 - After your changes, run the build (`npm run build` in each worktree you changed) and fix any errors before finishing.
 - If code and docs disagree, trust the code and fix the doc in the same change.
+
+
+## Journal
+`JOURNAL` is this issue's journal, `AI/issue-files/<repo>-<N>.md`. The owner reads it to follow the run, so log as you go:
+- Log with `node .claude/implement-issue/scripts/journal.cjs log "JOURNAL" implementer "<one sentence>"` when you start, at each meaningful finding or choice, and when you finish (with your result). Run it from the owner's checkout (the folder that holds `.claude/implement-issue/`).
+- Log each plan step you finish, each deviation from the plan, and the build result.
+- If `RUN/owner-decision.md` exists, it is the owner's answer to the question that stopped the last run. Treat it as binding.
+- Never edit the journal file directly. Never write under `## Owner decision`: only the owner answers there.
 
 ## Output
 Append to `RUN/implementation.md` (create it if it doesn't exist):

@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { loadConfig, git, gh, ghJson, repoInfo, workflowChecks, out, parseArgs, readTitle, fail } = require('./lib.cjs');
+const { loadConfig, git, gh, ghJson, repoInfo, workflowChecks, out, parseArgs, readTitle, fail, prClosesIssue } = require('./lib.cjs');
 
 function issueRef(n, issueRepo, currentRepo) {
   return issueRepo && issueRepo.toLowerCase() !== currentRepo.toLowerCase() ? `${issueRepo}#${n}` : `#${n}`;
@@ -56,13 +56,16 @@ if (require.main === module) {
         cwd, input: commitMessage(args.title, n, issueRepo, info.full, cfg), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'],
       });
     }
-    // Plain push of this branch only. Never --force; the guard hook would block it anyway.
-    git(['push', '-u', 'origin', branch], cwd);
+    // This branch only (never main, checked above). --force-with-lease because make-branch rebases a
+    // resumed branch onto origin/main, which rewrites commits already pushed.
+    git(['push', '--force-with-lease', '-u', 'origin', branch], cwd);
 
     if (args['push-only']) { out({ ok: true, branch, pushed: true, pr: null }); process.exit(0); }
 
-    const open = ghJson(['pr', 'list', '-R', info.full, '--head', branch, '--state', 'open', '--json', 'number,url']) || [];
-    if (open.length) { out({ ok: true, branch, pushed: true, pr: open[0], existing: true }); process.exit(0); }
+    const open = ghJson(['pr', 'list', '-R', info.full, '--head', branch, '--state', 'open', '--json', 'number,url,body']) || [];
+    const existing = existingPrFor(open, n, info.full, issueRepo);
+    if (existing) { out({ ok: true, branch, pushed: true, pr: { number: existing.number, url: existing.url }, existing: true }); process.exit(0); }
+    if (open.length) fail(`Branch ${branch} already has an open PR (${open[0].url}) that doesn't close ${issueRepo}#${n}.`, { pr: open[0].url });
 
     const url = gh(['pr', 'create', '-R', info.full, '--base', 'main', '--head', branch, '--title', args.title, '--body-file', '-'], { input: body });
     out({ ok: true, branch, pushed: true, pr: { url: url.split(/\r?\n/).pop() } });
@@ -71,4 +74,10 @@ if (require.main === module) {
   }
 }
 
-module.exports = { commitMessage, validatePr, issueRef };
+// An open PR on this branch counts only when it closes this issue (the branch name alone can belong
+// to a sibling PR for another repo's issue with the same number).
+function existingPrFor(prs, n, prRepoFull, issueRepoFull) {
+  return (prs || []).find((p) => prClosesIssue(p.body, n, prRepoFull, issueRepoFull)) || null;
+}
+
+module.exports = { commitMessage, validatePr, issueRef, existingPrFor };

@@ -1,6 +1,6 @@
 # Risk rules for /implement-issue
 
-When a design, or the final diff, matches any rule below, the pipeline posts the design on the issue and stops. The owner reviews it and adds the `design-approved` label, then runs `/implement-issue <N>` again to continue.
+When a design, or the final diff, matches any rule below, the pipeline doesn't stop. It lists every match in the PR's `## Risk` section, so the owner knows where to look when reviewing the PR.
 
 The owner can edit this file at any time.
 - **Paths:** `- <repo>: <glob>`. `**` matches across folders, and `*` matches within one folder. `risk-check.cjs` checks these mechanically against the design's `## Files` list and the actual diff.

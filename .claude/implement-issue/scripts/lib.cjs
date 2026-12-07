@@ -63,7 +63,43 @@ function mergeBase(cwd, ref = 'origin/main') {
 
 // Where pipeline worktrees live: config.worktreeRoot, relative to the main checkout.
 function worktreeRoot(cwd = process.cwd()) {
+  if (process.env.IMPLEMENT_ISSUE_WORKTREE_ROOT) return path.resolve(process.env.IMPLEMENT_ISSUE_WORKTREE_ROOT);
   return path.resolve(mainRoot(cwd), loadConfig().worktreeRoot);
+}
+
+// True when a PR body closes issue n of issueRepoFull. "Closes #N" only counts when the PR lives in
+// the issue's repo; a web sibling PR for league #N says "Closes owner/league#N" and must not look
+// like a PR for web #N.
+function prClosesIssue(body, n, prRepoFull, issueRepoFull) {
+  const kw = '(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)';
+  const text = String(body || '');
+  const esc = String(issueRepoFull).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  if (new RegExp(`\\b${kw}:?\\s+${esc}#${n}(?!\\d)`, 'i').test(text)) return true;
+  if (String(prRepoFull).toLowerCase() !== String(issueRepoFull).toLowerCase()) return false;
+  return new RegExp(`\\b${kw}:?\\s+#${n}(?!\\d)`, 'i').test(text);
+}
+
+// The AI/ folder (config.aiRoot, relative to the owner's main checkout, so a worktree resolves it
+// the same way). IMPLEMENT_ISSUE_AI_ROOT overrides it for tests.
+function aiRoot(cfg = loadConfig()) {
+  if (process.env.IMPLEMENT_ISSUE_AI_ROOT) return path.resolve(process.env.IMPLEMENT_ISSUE_AI_ROOT);
+  let base = REPO_ROOT;
+  try { base = mainRoot(REPO_ROOT); } catch { /* not a git checkout */ }
+  return path.resolve(base, cfg.aiRoot || '../AI');
+}
+
+// Absolute paths of one issue's files in AI/.
+function aiPaths(short, n, cfg = loadConfig()) {
+  const root = aiRoot(cfg);
+  const name = `${short}-${n}.md`;
+  return {
+    root,
+    design: path.join(root, 'plan-files', name),
+    plan: path.join(root, 'code-plans', name),
+    journal: path.join(root, 'issue-files', name),
+    runs: path.join(root, 'runs'),
+    run: path.join(root, 'runs', `${short}-${n}`),
+  };
 }
 
 // Repo-relative, forward slashes, no leading "./".
@@ -153,6 +189,6 @@ function workflowChecks(root = REPO_ROOT) {
 }
 
 module.exports = {
-  PIPELINE_DIR, REPO_ROOT, mainRoot, worktreeRoot, mergeBase, loadConfig, git, gh, ghJson, ghBin, repoInfo, normPath, globToRegExp,
+  PIPELINE_DIR, REPO_ROOT, mainRoot, worktreeRoot, aiRoot, aiPaths, prClosesIssue, mergeBase, loadConfig, git, gh, ghJson, ghBin, repoInfo, normPath, globToRegExp,
   parseFileList, sha12, out, parseArgs, readTitle, fail, workflowChecks,
 };
