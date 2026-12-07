@@ -111,6 +111,7 @@ export interface OpenFanSurveyBody {
     episode: number;
     startDate?: string;
     endDate?: string;
+    runwayTheme?: string;
 }
 
 // Doc: Request body for POST /leagueOps/submitFanSurvey.
@@ -260,4 +261,13 @@ export interface AvailableLeaguesPage {
     total: number;
     page: number;
     pageSize: number;
+}
+
+// Doc: One queen's runway look for an episode, returned by GET /leagueOps/getSurveyLooks.
+// Doc: `name` is the DB queen's exact name; `imageKey` is the S3 key under
+// Doc: images/{franchise}/{season}/weekly-survey/{episode}/, and `imageUrl` its public URL.
+export interface SurveyLook {
+    name: string;
+    imageKey: string;
+    imageUrl: string;
 }

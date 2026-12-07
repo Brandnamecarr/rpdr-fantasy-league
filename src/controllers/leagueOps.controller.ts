@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import * as leagueOpsService from '../services/leagueOps.service';
+import { getSurveyLooks as listSurveyLooks } from '../services/surveyLooks.service';
 import logger from "../util/logger/LoggerImpl";
 import * as leagueService from '../services/league.service';
 import { isOverFreeLeagueLimit } from '../services/subscription.service';
@@ -196,10 +197,10 @@ export const getRostersByFranchiseAndSeason = async (req: Request, res: Response
 // Doc: Stores an individual fan survey response for a specific episode.
 // Doc: Body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed}
 // Doc: Opens (or updates) a fan survey window for a franchise/season/episode. Called by the tools after copying episode images.
-// Doc: Body: {franchise, season, episode, startDate?, endDate?} — startDate defaults to now, endDate defaults to 7 days from now.
+// Doc: Body: {franchise, season, episode, startDate?, endDate?, runwayTheme?} — startDate defaults to now, endDate defaults to 7 days from now.
 // Doc: Route: POST /leagueOps/openFanSurvey
 export const openFanSurvey = async (req: Request<unknown, unknown, OpenFanSurveyBody>, res: Response) => {
-    const { franchise, season, episode, startDate, endDate } = req.body;
+    const { franchise, season, episode, startDate, endDate, runwayTheme } = req.body;
 
     if (!franchise || !season || !episode) {
         logger.error('LeagueOps.Controller.ts: openFanSurvey() - missing required fields');
@@ -209,10 +210,11 @@ export const openFanSurvey = async (req: Request<unknown, unknown, OpenFanSurvey
     const start = startDate ? new Date(startDate) : new Date();
     const end   = endDate   ? new Date(endDate)   : new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    logger.info('LeagueOps.Controller.ts: openFanSurvey() - request received', { franchise, season, episode, start, end });
+    const theme = typeof runwayTheme === 'string' && runwayTheme.trim() ? runwayTheme.trim() : undefined;
+    logger.info('LeagueOps.Controller.ts: openFanSurvey() - request received', { franchise, season, episode, start, end, runwayTheme: theme });
 
     try {
-        const survey = await leagueOpsService.openFanSurvey(franchise, Number(season), Number(episode), start, end);
+        const survey = await leagueOpsService.openFanSurvey(franchise, Number(season), Number(episode), start, end, theme);
         return res.status(200).json(survey);
     } catch (error) {
         logger.error('LeagueOps.Controller.ts: openFanSurvey() - unexpected error', { error });
@@ -393,6 +395,24 @@ export const getTalliedFanSurveyResults = async (req: Request, res: Response) =>
     } catch (error) {
         logger.error('LeagueOps.Controller.ts: getTalliedFanSurveyResults() - error', { error });
         return res.status(500).json({ Error: 'Error fetching fan survey results' });
+    }
+};
+
+// Doc: Returns the runway looks uploaded to S3 for one episode, one per queen ([] if none yet).
+// Doc: Query: ?franchise=&season=&episode=
+export const getSurveyLooks = async (req: Request, res: Response) => {
+    const franchise = typeof req.query.franchise === 'string' ? req.query.franchise : '';
+    const season = Number(req.query.season);
+    const episode = Number(req.query.episode);
+    if (!franchise || !Number.isInteger(season) || !Number.isInteger(episode) || season < 1 || episode < 1) {
+        return res.status(400).json({ Error: 'franchise, season and episode are required' });
+    }
+    try {
+        const looks = await listSurveyLooks(franchise, season, episode);
+        return res.status(200).json(looks);
+    } catch (error) {
+        logger.error('LeagueOps.Controller.ts: getSurveyLooks() - error', { franchise, season, episode, error });
+        return res.status(500).json({ Error: 'Error fetching survey looks' });
     }
 };
 
