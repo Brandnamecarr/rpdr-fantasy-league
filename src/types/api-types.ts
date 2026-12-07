@@ -2,7 +2,7 @@
 // Doc: Extends base Express Request types with specific body structures for different endpoints.
 // Doc: Internal (non-HTTP) types live in ./domain-types instead.
 import {Request} from 'express';
-import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult } from "@prisma/client";
+import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, Membership, LeagueJoinRequest, WorkflowExecutionResults } from "@prisma/client";
 import { UserTokenPayload, LogEntry } from './domain-types';
 
 export interface LoginRequest extends Request {
@@ -196,31 +196,46 @@ export interface JoinRequestIdBody {
     requestId: number;
 }
 
-// Doc: One table's worth of records in a database dump/restore payload (see admin.service.ts's
-// Doc: buildDatabaseDump and admin.controller.ts's restoreDatabase, which must stay in sync).
+// Doc: One table's worth of records in a database dump/restore payload.
 export interface DumpTable<T> {
     count?: number;
     records: T[];
 }
 
-// Doc: Request body for POST /admin/dump (restoreDatabase) — mirrors buildDatabaseDump()'s output
-// Doc: shape. Users are restored with a placeholder password, so records omit the password hash.
+// Doc: Every table in a database dump, one key per Prisma model. This one interface defines both the
+// Doc: dump (buildDatabaseDump, GET /admin/dump, the S3 dump.json) and the restore body
+// Doc: (RestoreDatabaseBody). admin.service.ts's DUMP_TABLES must have an entry for every key and
+// Doc: every Prisma model, or the build fails. Keep existing key names: old S3 backups use them.
+export interface DatabaseDumpTables {
+    users: DumpTable<Omit<User, 'password'>>;
+    memberships: DumpTable<Membership>;
+    leagues: DumpTable<League>;
+    rosters: DumpTable<Roster>;
+    leagueJoinRequests: DumpTable<LeagueJoinRequest>;
+    leagueHistory: DumpTable<LeagueHistory>;
+    rosterHistory: DumpTable<RosterHistory>;
+    notifications: DumpTable<Notification>;
+    queens: DumpTable<Queen>;
+    activeSeasons: DumpTable<ActiveSeasons>;
+    brackets: DumpTable<Bracket>;
+    fanSurveys: DumpTable<FanSurvey>;
+    fanSurveyData: DumpTable<FanSurveyData>;
+    seasonFinaleResponses: DumpTable<SeasonFinaleResponse>;
+    episodeResults: DumpTable<EpisodeResult>;
+    workflowExecutionResults: DumpTable<WorkflowExecutionResults>;
+}
+
+// Doc: A full database dump: the GET /admin/dump response and the S3 database_backup/<date-time>/dump.json.
+export interface DatabaseDump {
+    timestamp: string;
+    tables: DatabaseDumpTables;
+}
+
+// Doc: Request body for POST /admin/dump (restoreDatabase), built from the same DatabaseDumpTables as
+// Doc: the dump. Every key is optional so older backups still restore; a missing key restores that
+// Doc: table empty. Users are restored with a placeholder password, so records omit the password hash.
 export interface RestoreDatabaseBody {
-    tables: {
-        users?: DumpTable<Omit<User, 'password'>>;
-        leagues?: DumpTable<League>;
-        rosters?: DumpTable<Roster>;
-        leagueHistory?: DumpTable<LeagueHistory>;
-        rosterHistory?: DumpTable<RosterHistory>;
-        notifications?: DumpTable<Notification>;
-        queens?: DumpTable<Queen>;
-        activeSeasons?: DumpTable<ActiveSeasons>;
-        brackets?: DumpTable<Bracket>;
-        fanSurveys?: DumpTable<FanSurvey>;
-        fanSurveyData?: DumpTable<FanSurveyData>;
-        seasonFinaleResponses?: DumpTable<SeasonFinaleResponse>;
-        episodeResults?: DumpTable<EpisodeResult>;
-    };
+    tables: Partial<DatabaseDumpTables>;
 }
 
 // Doc: Cached membership status returned by GET /subscription/status — read straight from the

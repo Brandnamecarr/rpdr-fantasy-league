@@ -1,8 +1,9 @@
 import * as bcrypt from 'bcrypt';
+import { Prisma } from '@prisma/client';
 import prisma from '../db/prisma.client';
 import logger from '../util/logger/LoggerImpl';
 import { getFile, listKeys } from '../util/aws/S3Manager';
-import { RestoreDatabaseBody } from '../types/api-types';
+import { DatabaseDump, DatabaseDumpTables, RestoreDatabaseBody } from '../types/api-types';
 
 const BACKUP_PREFIX = 'database_backup/';
 
@@ -24,7 +25,6 @@ export const TABLE_REGISTRY: Record<string, { fetchAll: () => Promise<Record<str
     seasonFinaleResponses:  { fetchAll: () => prisma.seasonFinaleResponse.findMany() },
     episodeResults:         { fetchAll: () => prisma.episodeResult.findMany() },
     workflowExecutionResults: { fetchAll: () => prisma.workflowExecutionResults.findMany() },
-    siteVisits:             { fetchAll: () => prisma.siteVisit.findMany() },
 };
 
 // Doc: The dropdown's table list — sorted names from TABLE_REGISTRY.
@@ -37,153 +37,218 @@ export const fetchTableRecords = async (table: string): Promise<Record<string, u
     return entry.fetchAll();
 };
 
-// Doc: Queries every table in the database and returns the full dump as a plain JSON-serializable
-// Doc: object. User password hashes are omitted. Shared by the GET /admin/dump route (admin.controller.ts)
-// Doc: and the DatabaseBackup workflow (workflows/databaseBackup.ts) so both stay in sync.
-export const buildDatabaseDump = async () => {
+// Doc: Values a table's insert() needs during a restore, computed once per restore.
+interface RestoreContext {
+    placeholderPassword: string;
+}
+
+// Doc: One table in a database dump. `key` is the table's dump key, `model` its Prisma model name
+// Doc: (which is also the Postgres table name: no model uses @@map), and `idColumn` its
+// Doc: autoincrement primary key, whose sequence is reset after a restore.
+interface DumpTableEntry<K extends keyof DatabaseDumpTables, M extends Prisma.ModelName> {
+    key: K;
+    model: M;
+    idColumn: string;
+    fetchAll: () => Promise<DatabaseDumpTables[K]['records']>;
+    wipe: () => Prisma.PrismaPromise<Prisma.BatchPayload>;
+    // Inserts this table's records from a restore payload. A missing key restores the table empty.
+    // Returns the number of records inserted.
+    restore: (tables: Partial<DatabaseDumpTables>, ctx: RestoreContext) => Promise<number>;
+}
+
+// Doc: Builds a DUMP_TABLES entry. Typing insert() against the table's own record type here keeps
+// Doc: each entry type-safe while the list itself can be iterated generically.
+const dumpTable = <K extends keyof DatabaseDumpTables, M extends Prisma.ModelName>(spec: {
+    key: K;
+    model: M;
+    idColumn: string;
+    fetchAll: () => Promise<DatabaseDumpTables[K]['records']>;
+    wipe: () => Prisma.PrismaPromise<Prisma.BatchPayload>;
+    insert: (records: DatabaseDumpTables[K]['records'], ctx: RestoreContext) => Promise<unknown>;
+}): DumpTableEntry<K, M> => ({
+    key: spec.key,
+    model: spec.model,
+    idColumn: spec.idColumn,
+    fetchAll: spec.fetchAll,
+    wipe: spec.wipe,
+    restore: async (tables, ctx) => {
+        const table = tables[spec.key];
+        const records = table?.records ?? [];
+        // Skip empty tables to avoid no-op createMany calls.
+        if (records.length === 0) return 0;
+        await spec.insert(records, ctx);
+        return records.length;
+    },
+});
+
+// Doc: Every Prisma model, in foreign-key order: parents before children. This one list drives the
+// Doc: dump, the restore's wipe (reverse order), its inserts (this order) and the sequence resets,
+// Doc: so they can't diverge. Real FKs: Membership.userId -> User.id, FanSurveyData.surveyId ->
+// Doc: FanSurvey.id; Notification.joinRequestId points at LeagueJoinRequest without an FK.
+// Doc: When you add a model, add its entry here and its key to DatabaseDumpTables (api-types.ts);
+// Doc: the guard below fails the build until you do. A model with @@map needs its table name here.
+const DUMP_TABLES = [
+    dumpTable({
+        key: 'users', model: 'User', idColumn: 'id',
+        // Password hashes are never dumped.
+        fetchAll: async () => (await prisma.user.findMany()).map(({ password: _omit, ...rest }) => rest),
+        wipe: () => prisma.user.deleteMany(),
+        // Restored users get a placeholder password, since the dump has no hashes.
+        insert: (records, ctx) => prisma.user.createMany({
+            data: records.map((u) => ({ ...u, password: ctx.placeholderPassword })),
+        }),
+    }),
+    dumpTable({
+        key: 'memberships', model: 'Membership', idColumn: 'id',
+        fetchAll: () => prisma.membership.findMany(),
+        wipe: () => prisma.membership.deleteMany(),
+        insert: (records) => prisma.membership.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagues', model: 'League', idColumn: 'id',
+        fetchAll: () => prisma.league.findMany(),
+        wipe: () => prisma.league.deleteMany(),
+        insert: (records) => prisma.league.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'rosters', model: 'Roster', idColumn: 'recordId',
+        fetchAll: () => prisma.roster.findMany(),
+        wipe: () => prisma.roster.deleteMany(),
+        insert: (records) => prisma.roster.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueJoinRequests', model: 'LeagueJoinRequest', idColumn: 'id',
+        fetchAll: () => prisma.leagueJoinRequest.findMany(),
+        wipe: () => prisma.leagueJoinRequest.deleteMany(),
+        insert: (records) => prisma.leagueJoinRequest.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueHistory', model: 'LeagueHistory', idColumn: 'id',
+        fetchAll: () => prisma.leagueHistory.findMany(),
+        wipe: () => prisma.leagueHistory.deleteMany(),
+        insert: (records) => prisma.leagueHistory.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'rosterHistory', model: 'RosterHistory', idColumn: 'recordId',
+        fetchAll: () => prisma.rosterHistory.findMany(),
+        wipe: () => prisma.rosterHistory.deleteMany(),
+        insert: (records) => prisma.rosterHistory.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'notifications', model: 'Notification', idColumn: 'notifId',
+        fetchAll: () => prisma.notification.findMany(),
+        wipe: () => prisma.notification.deleteMany(),
+        insert: (records) => prisma.notification.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'queens', model: 'Queen', idColumn: 'queenId',
+        fetchAll: () => prisma.queen.findMany(),
+        wipe: () => prisma.queen.deleteMany(),
+        insert: (records) => prisma.queen.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'activeSeasons', model: 'ActiveSeasons', idColumn: 'seasonId',
+        fetchAll: () => prisma.activeSeasons.findMany(),
+        wipe: () => prisma.activeSeasons.deleteMany(),
+        insert: (records) => prisma.activeSeasons.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'brackets', model: 'Bracket', idColumn: 'bracketId',
+        fetchAll: () => prisma.bracket.findMany(),
+        wipe: () => prisma.bracket.deleteMany(),
+        insert: (records) => prisma.bracket.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'fanSurveys', model: 'FanSurvey', idColumn: 'id',
+        fetchAll: () => prisma.fanSurvey.findMany(),
+        wipe: () => prisma.fanSurvey.deleteMany(),
+        insert: (records) => prisma.fanSurvey.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'fanSurveyData', model: 'FanSurveyData', idColumn: 'id',
+        fetchAll: () => prisma.fanSurveyData.findMany(),
+        wipe: () => prisma.fanSurveyData.deleteMany(),
+        insert: (records) => prisma.fanSurveyData.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'seasonFinaleResponses', model: 'SeasonFinaleResponse', idColumn: 'id',
+        fetchAll: () => prisma.seasonFinaleResponse.findMany(),
+        wipe: () => prisma.seasonFinaleResponse.deleteMany(),
+        insert: (records) => prisma.seasonFinaleResponse.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'episodeResults', model: 'EpisodeResult', idColumn: 'id',
+        fetchAll: () => prisma.episodeResult.findMany(),
+        wipe: () => prisma.episodeResult.deleteMany(),
+        insert: (records) => prisma.episodeResult.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'workflowExecutionResults', model: 'WorkflowExecutionResults', idColumn: 'id',
+        fetchAll: () => prisma.workflowExecutionResults.findMany(),
+        wipe: () => prisma.workflowExecutionResults.deleteMany(),
+        insert: (records) => prisma.workflowExecutionResults.createMany({ data: records }),
+    }),
+] as const;
+
+// Doc: Build-time guard: every Prisma model and every DatabaseDumpTables key must have a DUMP_TABLES
+// Doc: entry. If `npm run build` fails here with "Type 'true' is not assignable to type '"X"'", X is
+// Doc: a model (or dump key) that's missing: add its entry to DUMP_TABLES (in FK order) and its key
+// Doc: to DatabaseDumpTables in api-types.ts.
+type UndumpedModel = Exclude<Prisma.ModelName, (typeof DUMP_TABLES)[number]['model']>;
+type UndumpedKey = Exclude<keyof DatabaseDumpTables, (typeof DUMP_TABLES)[number]['key']>;
+const everyModelIsDumped: [UndumpedModel] extends [never] ? true : UndumpedModel = true;
+const everyDumpKeyIsFilled: [UndumpedKey] extends [never] ? true : UndumpedKey = true;
+void everyModelIsDumped;
+void everyDumpKeyIsFilled;
+
+// Doc: Reads every table (every Prisma model, enforced at build time by the guard above) and returns
+// Doc: the full dump as a plain JSON-serializable object. User password hashes are omitted. Shared by
+// Doc: the GET /admin/dump route (admin.controller.ts) and the DatabaseBackup workflow
+// Doc: (workflows/databaseBackup.ts), so both stay in sync.
+export const buildDatabaseDump = async (): Promise<DatabaseDump> => {
     logger.debug('Admin.Service.ts: buildDatabaseDump() - querying all tables');
 
-    const [rawUsers, leagues, rosters, leagueHistory, rosterHistory, notifications, queens, activeSeasons, brackets, fanSurveys, fanSurveyData, seasonFinaleResponses, episodeResults] =
-        await Promise.all([
-            prisma.user.findMany(),
-            prisma.league.findMany(),
-            prisma.roster.findMany(),
-            prisma.leagueHistory.findMany(),
-            prisma.rosterHistory.findMany(),
-            prisma.notification.findMany(),
-            prisma.queen.findMany(),
-            prisma.activeSeasons.findMany(),
-            prisma.bracket.findMany(),
-            prisma.fanSurvey.findMany(),
-            prisma.fanSurveyData.findMany(),
-            prisma.seasonFinaleResponse.findMany(),
-            prisma.episodeResult.findMany(),
-        ]);
+    const results = await Promise.all(DUMP_TABLES.map((t) => t.fetchAll()));
 
-    // Strip password hashes — everything else is included as-is
-    const users = rawUsers.map(({ password: _omit, ...rest }) => rest);
+    const tables: Record<string, { count: number; records: unknown[] }> = {};
+    DUMP_TABLES.forEach((t, i) => {
+        tables[t.key] = { count: results[i].length, records: results[i] };
+    });
 
     return {
         timestamp: new Date().toISOString(),
-        tables: {
-            users:                  { count: users.length,                  records: users },
-            leagues:                { count: leagues.length,                records: leagues },
-            rosters:                { count: rosters.length,                records: rosters },
-            leagueHistory:          { count: leagueHistory.length,          records: leagueHistory },
-            rosterHistory:          { count: rosterHistory.length,          records: rosterHistory },
-            notifications:          { count: notifications.length,          records: notifications },
-            queens:                 { count: queens.length,                 records: queens },
-            activeSeasons:          { count: activeSeasons.length,          records: activeSeasons },
-            brackets:               { count: brackets.length,               records: brackets },
-            fanSurveys:             { count: fanSurveys.length,             records: fanSurveys },
-            fanSurveyData:          { count: fanSurveyData.length,          records: fanSurveyData },
-            seasonFinaleResponses:  { count: seasonFinaleResponses.length,  records: seasonFinaleResponses },
-            episodeResults:         { count: episodeResults.length,         records: episodeResults },
-        },
+        // Safe: DUMP_TABLES has an entry for every key (everyDumpKeyIsFilled).
+        tables: tables as unknown as DatabaseDumpTables,
     };
 };
 
 // Doc: Wipes every table and re-inserts records from a dump's `tables` object (the shape returned by
-// Doc: buildDatabaseDump()). Users are restored with a placeholder password ('RESTORE_PLACEHOLDER')
-// Doc: since hashes are never included in dumps. Auto-increment sequences are reset afterward so new
-// Doc: records don't collide with restored IDs. Shared by POST /admin/dump and POST /admin/restoreFromBackup.
+// Doc: buildDatabaseDump()). Covers every Prisma model, in DUMP_TABLES's foreign-key order: the wipe
+// Doc: runs children first, the inserts parents first. A table missing from `tables` is restored
+// Doc: empty, so restoring a backup taken before Membership, LeagueJoinRequest and
+// Doc: WorkflowExecutionResults were added to dumps empties those three tables. Users are restored
+// Doc: with a placeholder password ('RESTORE_PLACEHOLDER') since hashes are never included in dumps.
+// Doc: Auto-increment sequences are reset afterward so new records don't collide with restored IDs.
+// Doc: Shared by POST /admin/dump and POST /admin/restoreFromBackup.
 export const restoreDatabaseFromDump = async (tables: RestoreDatabaseBody['tables']): Promise<void> => {
-    const {
-        users                 = { records: [] },
-        leagues               = { records: [] },
-        rosters               = { records: [] },
-        leagueHistory         = { records: [] },
-        rosterHistory         = { records: [] },
-        notifications         = { records: [] },
-        queens                = { records: [] },
-        activeSeasons         = { records: [] },
-        brackets              = { records: [] },
-        fanSurveys            = { records: [] },
-        fanSurveyData         = { records: [] },
-        seasonFinaleResponses = { records: [] },
-        episodeResults        = { records: [] },
-    } = tables;
-
     // Placeholder hash for restored users — passwords were stripped from the dump.
-    const placeholderPassword = await bcrypt.hash('RESTORE_PLACEHOLDER', 10);
+    const ctx: RestoreContext = { placeholderPassword: await bcrypt.hash('RESTORE_PLACEHOLDER', 10) };
 
-    // Wipe every table first (child tables before parents to respect FK constraints).
-    await prisma.$transaction([
-        prisma.episodeResult.deleteMany(),
-        prisma.seasonFinaleResponse.deleteMany(),
-        prisma.fanSurveyData.deleteMany(),
-        prisma.fanSurvey.deleteMany(),
-        prisma.bracket.deleteMany(),
-        prisma.activeSeasons.deleteMany(),
-        prisma.queen.deleteMany(),
-        prisma.notification.deleteMany(),
-        prisma.roster.deleteMany(),
-        prisma.league.deleteMany(),
-        prisma.rosterHistory.deleteMany(),
-        prisma.leagueHistory.deleteMany(),
-        prisma.user.deleteMany(),
-    ]);
+    // Wipe every table first, children before parents, to respect FK constraints.
+    await prisma.$transaction([...DUMP_TABLES].reverse().map((t) => t.wipe()));
 
     logger.info('Admin.Service.ts: restoreDatabaseFromDump() - all tables wiped');
 
-    // Re-insert each table (skip empty arrays to avoid no-op createMany calls).
-    if (users.records.length > 0) {
-        await prisma.user.createMany({
-            data: users.records.map((u) => ({ ...u, password: placeholderPassword })),
-        });
-    }
-    if (leagues.records.length > 0) {
-        await prisma.league.createMany({ data: leagues.records });
-    }
-    if (rosters.records.length > 0) {
-        await prisma.roster.createMany({ data: rosters.records });
-    }
-    if (leagueHistory.records.length > 0) {
-        await prisma.leagueHistory.createMany({ data: leagueHistory.records });
-    }
-    if (rosterHistory.records.length > 0) {
-        await prisma.rosterHistory.createMany({ data: rosterHistory.records });
-    }
-    if (notifications.records.length > 0) {
-        await prisma.notification.createMany({ data: notifications.records });
-    }
-    if (queens.records.length > 0) {
-        await prisma.queen.createMany({ data: queens.records });
-    }
-    if (activeSeasons.records.length > 0) {
-        await prisma.activeSeasons.createMany({ data: activeSeasons.records });
-    }
-    if (brackets.records.length > 0) {
-        await prisma.bracket.createMany({ data: brackets.records });
-    }
-    // FanSurvey must be restored before FanSurveyData (FK dependency)
-    if (fanSurveys.records.length > 0) {
-        await prisma.fanSurvey.createMany({ data: fanSurveys.records });
-    }
-    if (fanSurveyData.records.length > 0) {
-        await prisma.fanSurveyData.createMany({ data: fanSurveyData.records });
-    }
-    if (seasonFinaleResponses.records.length > 0) {
-        await prisma.seasonFinaleResponse.createMany({ data: seasonFinaleResponses.records });
-    }
-    if (episodeResults.records.length > 0) {
-        await prisma.episodeResult.createMany({ data: episodeResults.records });
+    // Re-insert each table, parents before children.
+    for (const t of DUMP_TABLES) {
+        await t.restore(tables, ctx);
     }
 
     // Reset auto-increment sequences so the next insert doesn't collide with restored IDs.
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"User"', 'id'), COALESCE((SELECT MAX(id) FROM "User"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"League"', 'id'), COALESCE((SELECT MAX(id) FROM "League"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"Roster"', 'recordId'), COALESCE((SELECT MAX("recordId") FROM "Roster"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"LeagueHistory"', 'id'), COALESCE((SELECT MAX(id) FROM "LeagueHistory"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"RosterHistory"', 'recordId'), COALESCE((SELECT MAX("recordId") FROM "RosterHistory"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"Notification"', 'notifId'), COALESCE((SELECT MAX("notifId") FROM "Notification"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"Queen"', 'queenId'), COALESCE((SELECT MAX("queenId") FROM "Queen"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"ActiveSeasons"', 'seasonId'), COALESCE((SELECT MAX("seasonId") FROM "ActiveSeasons"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"Bracket"', 'bracketId'), COALESCE((SELECT MAX("bracketId") FROM "Bracket"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"FanSurvey"', 'id'), COALESCE((SELECT MAX(id) FROM "FanSurvey"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"FanSurveyData"', 'id'), COALESCE((SELECT MAX(id) FROM "FanSurveyData"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"SeasonFinaleResponse"', 'id'), COALESCE((SELECT MAX(id) FROM "SeasonFinaleResponse"), 1))`;
-    await prisma.$executeRaw`SELECT setval(pg_get_serial_sequence('"EpisodeResult"', 'id'), COALESCE((SELECT MAX(id) FROM "EpisodeResult"), 1))`;
+    // Identifiers come only from the hardcoded DUMP_TABLES list, never from the request.
+    for (const t of DUMP_TABLES) {
+        await prisma.$executeRaw(Prisma.sql`SELECT setval(pg_get_serial_sequence(${`"${t.model}"`}, ${t.idColumn}), COALESCE((SELECT MAX(${Prisma.raw(`"${t.idColumn}"`)}) FROM ${Prisma.raw(`"${t.model}"`)}), 1))`);
+    }
 
     logger.info('Admin.Service.ts: restoreDatabaseFromDump() - restore complete');
 };

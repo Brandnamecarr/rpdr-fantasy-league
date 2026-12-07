@@ -26,7 +26,7 @@ Consequences:
 - **Play:** `League`, `Roster`, `LeagueJoinRequest`.
 - **Results:** `EpisodeResult` has one row per episode. `FanSurvey` is a survey window for one episode, and holds that episode's `runwayTheme` (saved by LookFinder, null if unknown). The web shows the theme in the survey popup. `FanSurveyData` holds one vote per user per survey. `SeasonFinaleResponse` holds one vote per user per season.
 - **History:** `LeagueHistory` and `RosterHistory` are copies of the live rows. They keep `originalLeagueId`/`originalRecordId` and add `archivedAt`.
-- **Ops:** `Notification`, `WorkflowExecutionResults` (completed workflow runs), and `SiteVisit` (one row per IP per UTC day).
+- **Ops:** `Notification` and `WorkflowExecutionResults` (completed workflow runs).
 
 ## Season archiving
 
