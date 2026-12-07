@@ -40,7 +40,7 @@ export const getAllEmails = async (_req: Request, res: Response) => {
 export const createUser = async (req: Request, res: Response) => {
     const {email: rawEmail, password, displayName} = req.body;
     const email = rawEmail?.toUpperCase();
-    logger.debug('User.Controller.ts: createUser() called with email: ', {email:email, password:password});
+    logger.debug('User.Controller.ts: createUser() called with email: ', {email});
 
     // handle the hashing of the password here //
     try {
@@ -50,7 +50,7 @@ export const createUser = async (req: Request, res: Response) => {
             return res.status(404).json({Error: "Unable to hash password, not creating user"});
         }
         const user = await userService.createUser(email, hashedPassword, displayName);
-        logger.debug('User.Controller.ts: returning status=201, ', {userData: user});
+        logger.debug('User.Controller.ts: returning status=201, ', {userId: user.id, email: user.email});
 
         // provide token when user is created //
         let userTokenPayload: UserTokenPayload = {id: user.id, email: user.email};

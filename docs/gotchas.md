@@ -8,7 +8,6 @@
 - **Many routes trust an email from the body or query instead of `req.user`.** `GET /league/allUserLeagues?email=…`, `POST /leagueOps/addUserToLeague {email}` and others act on whatever email they're given, so any logged-in user can act as someone else. Newer handlers (join requests, notifications, `updateSeason`) correctly use `req.user.email`. **New code must take identity from `req.user`.**
 - There are **four admin mechanisms**: the admin key, the `ADMIN_EMAIL` allowlist, the `User.isAdmin` flag, and the web's `VITE_ADMIN_EMAIL`. See [architecture.md](architecture.md#auth-four-separate-mechanisms). For a new admin-only JWT route, mount `requireAdmin` after `protect` (it accepts either the allowlist or the flag); otherwise pick the one that matches the neighboring code, and say which one in your PR.
 - JWTs expire after 1 hour and there's no refresh token. Without `JWT_SECRET`, development signs with `'testing'`; production refuses to start.
-- `createUser` logs the plaintext password at `debug` level (`user.controller.ts`), `protect` logs the raw `Authorization` header at `debug`, and `verifyToken` logs the raw token at `debug` and again at `error` when verification fails. Don't run production at `LOG_LEVEL=debug`, and don't copy this pattern.
 
 ## Data
 

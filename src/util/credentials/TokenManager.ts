@@ -32,7 +32,7 @@ const SECRET_KEY = rawSecret ?? 'testing';
 // Doc: Args: user (UserTokenPayload) - User payload containing id and email
 // Doc: Returns: string - Signed JWT token
 export const generateToken = (user: UserTokenPayload): string => {
-    logger.debug('TokenManager.generateToken() -> generating userToken for: ', {user});
+    logger.debug('TokenManager.generateToken() -> generating userToken for: ', {userId: user.id, email: user.email});
     return jwt.sign(user, SECRET_KEY, {expiresIn: '1h'});
 };
 
@@ -40,13 +40,12 @@ export const generateToken = (user: UserTokenPayload): string => {
 // Doc: Args: token (string) - The JWT token to verify
 // Doc: Returns: UserTokenPayload | null - Decoded user payload or null if verification fails
 export const verifyToken = (token: string) => {
-    logger.debug(`TokenManager.verifyToken() -> token: ${token}`);
     try {
         const decoded = jwt.verify(token, SECRET_KEY) as UserTokenPayload;
         logger.debug('TokenManager.verifyToken() -> verifying ', {userId: decoded.id});
         return decoded;
     } catch(error) {
-        logger.error('TokenManager.verifyToken() -> error verifying/invalid token', {token: token});
+        logger.error('TokenManager.verifyToken() -> error verifying/invalid token', {errorName: error instanceof Error ? error.name : 'Unknown'});
         return null;
     }
 };
@@ -81,7 +80,6 @@ export const protectAdmin = (req: Request, res: Response, next: NextFunction) =>
 // Doc: Returns: void - Calls next() on success or returns 401/500 error response
 export const protect = (req: AuthRequest, res: Response, next: NextFunction) => {
     const authHeader = req.headers.authorization;
-    logger.debug('TokenManager.protect() -> authHeader: ', {authHeader: authHeader});
     const token = authHeader?.split(' ')[1] || undefined; // Bearer <token>
 
     if(!token) {
@@ -95,7 +93,7 @@ export const protect = (req: AuthRequest, res: Response, next: NextFunction) => 
         req.user = decoded;
         next();
     } catch(error) {
-        logger.error('TokenManager.verifyToken() -> Token failed verification', {method: req.method, path: req.originalUrl, ip: req.ip});
+        logger.error('TokenManager.verifyToken() -> Token failed verification', {method: req.method, path: req.originalUrl, ip: req.ip, errorName: error instanceof Error ? error.name : 'Unknown'});
         res.status(401).json({Error: `Token Failed`});
     }
 };
