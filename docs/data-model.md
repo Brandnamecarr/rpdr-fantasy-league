@@ -10,7 +10,7 @@ Only two real Prisma relations exist: `User → Membership` and `FanSurvey → F
 |---|---|
 | `(franchise, season)` | nearly everything: `ActiveSeasons`, `Queen`, `League`, `Roster`, `Bracket`, `FanSurvey`, `EpisodeResult`, `SeasonFinaleResponse` |
 | `leagueName` | `League` ↔ `Roster` ↔ `LeagueJoinRequest` |
-| user **email** (uppercased) | `League.owner`, `League.users[]`, `Roster.username`, `Notification.source/destination`, `*.submittedBy`, `LeagueJoinRequest.requester` |
+| user **email** (trimmed and uppercased by `normalizeEmail()`) | `League.owner`, `League.users[]`, `Roster.username`, `Notification.source/destination`, `*.submittedBy`, `LeagueJoinRequest.requester` |
 | queen **name** | `Roster.queens[]`, `Bracket.queens[]`, `EpisodeResult.*[]`, survey vote fields |
 
 Consequences:

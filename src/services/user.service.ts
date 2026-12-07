@@ -1,5 +1,6 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
+import { normalizeEmail, normalizeEmails } from '../util/email/normalizeEmail';
 import {League, User, Roster} from '@prisma/client';
 
 // Doc: Queries the database for all user records.
@@ -29,7 +30,7 @@ export const getAllEmails = () => {
 // Doc: Args: email (string) - User's email address, password (string) - User's hashed password
 // Doc: Returns: Promise<Omit<User, 'password'>> - The created user record, without the password hash
 export const createUser = (email: string, password: string, displayName?: string | null) => {
-    const normalizedEmail = email.toUpperCase();
+    const normalizedEmail = normalizeEmail(email);
     logger.debug('User.Service.ts: creating user: ', {email: normalizedEmail});
     return prisma.user.create({
         data: {
@@ -46,7 +47,7 @@ export const createUser = (email: string, password: string, displayName?: string
 // Doc: Args: email (string) - The user's email address
 // Doc: Returns: Promise<User | null> - The user record or null if not found
 export const getUserByName = async (email: string) => {
-    const normalizedEmail = email.toUpperCase();
+    const normalizedEmail = normalizeEmail(email);
     logger.debug('User.Service.ts: finding user in database: ', {email: normalizedEmail});
     return prisma.user.findUnique({
         where: {
@@ -131,7 +132,7 @@ export const getUserRecord = async (email: string) => {
 export const getDisplayNames = async (emails: string[]) => {
     logger.debug('User.Service.ts: getDisplayNames() - fetching display names', {count: emails.length});
     return prisma.user.findMany({
-        where: { email: { in: emails } },
+        where: { email: { in: normalizeEmails(emails) } },
         select: { email: true, displayName: true },
     });
 };
@@ -142,7 +143,7 @@ export const getDisplayNames = async (emails: string[]) => {
 export const updateDisplayName = async (email: string, displayName: string) => {
     logger.debug("User.Service.ts: Updating displayName for: ", {email});
     return prisma.user.update({
-        where: { email },
+        where: { email: normalizeEmail(email) },
         data: { displayName },
     });
 };
@@ -151,7 +152,7 @@ export const updateDisplayName = async (email: string, displayName: string) => {
 // Doc: Args: email (string) - The user's email address, isAdmin (boolean) - The new isAdmin value
 // Doc: Returns: Promise<User> - The updated user record
 export const setAdmin = async (email: string, isAdmin: boolean) => {
-    const normalizedEmail = email.toUpperCase();
+    const normalizedEmail = normalizeEmail(email);
     logger.debug('User.Service.ts: setAdmin() - updating isAdmin', {email: normalizedEmail, isAdmin});
     return prisma.user.update({
         where: { email: normalizedEmail },
@@ -166,7 +167,7 @@ export const updatePassword = async (email: string, newHashedPassword: string) =
     logger.debug("User.Service.ts: Updating password with payload: ", {email: email});
     return await prisma.user.update({
         where: {
-            email: email,
+            email: normalizeEmail(email),
         },
         data: {
             password: newHashedPassword,

@@ -1,5 +1,6 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
+import { normalizeEmail, normalizeNotificationSource } from '../util/email/normalizeEmail';
 import { NotificationType } from "@prisma/client";
 
 // Doc: Queries the database for all notifications sent to a specific user's email.
@@ -8,7 +9,7 @@ import { NotificationType } from "@prisma/client";
 export const getAllByUser = async (email: string) => {
     let notifs = await prisma.notification.findMany({
         where: {
-            destination: email,
+            destination: normalizeEmail(email),
         },
     });
     logger.debug('Notification.Service.ts: Got these notifs from DB: ', {notifs: notifs});
@@ -21,7 +22,7 @@ export const getAllByUser = async (email: string) => {
 export const getAllActiveNotifs = async (email: string) => {
     return await prisma.notification.findMany({
         where: {
-            destination: email,
+            destination: normalizeEmail(email),
             resolved: false,
         },
     });
@@ -48,8 +49,8 @@ export const makeNewNotification = async (source: string, dest: string, content:
     try {
         const newNotif = await prisma.notification.create({
         data: {
-            source: source,
-            destination: dest,
+            source: normalizeNotificationSource(source),
+            destination: normalizeEmail(dest),
             content: content,
             type: type,
             joinRequestId: joinRequestId,

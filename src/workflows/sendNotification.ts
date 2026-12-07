@@ -7,6 +7,7 @@
 import logger from '../util/logger/LoggerImpl';
 import prisma from '../db/prisma.client';
 import { getDisplayNames } from '../services/user.service';
+import { normalizeNotificationSource } from '../util/email/normalizeEmail';
 import { WorkflowDefinition, WorkflowInput, SendNotificationInput } from '../types/domain-types';
 
 // Doc: Narrows/validates the generic WorkflowInput bag into the shape SendNotification needs. Throws
@@ -65,7 +66,7 @@ async function sendNotificationsStep(input?: WorkflowInput): Promise<string> {
     try {
         const result = await prisma.notification.createMany({
             data: recipients.map(destination => ({
-                source: notifInput.source,
+                source: normalizeNotificationSource(notifInput.source),
                 destination,
                 content: notifInput.content,
             })),

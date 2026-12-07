@@ -6,18 +6,19 @@ import { NextFunction, Request, Response } from 'express';
 import { UserTokenPayload } from '../../types/domain-types';
 import { AuthRequest } from '../../types/api-types';
 import prisma from '../../db/prisma.client';
+import { normalizeEmail } from '../email/normalizeEmail';
 
 const ADMIN_API_KEY = process.env.ADMIN_API_KEY ?? null;
 
 // Doc: Admin email allowlist — ADMIN_EMAIL may hold one address or a comma-separated list.
 export const ADMIN_EMAILS = (process.env.ADMIN_EMAIL ?? '')
     .split(',')
-    .map(email => email.trim().toUpperCase())
+    .map(normalizeEmail)
     .filter(Boolean);
 
 // Doc: Checks whether an email is in the ADMIN_EMAIL allowlist (case-insensitive).
 export const isAdminEmail = (email?: string | null): boolean =>
-    !!email && ADMIN_EMAILS.includes(email.toUpperCase());
+    !!email && ADMIN_EMAILS.includes(normalizeEmail(email));
 
 
 // Doc: Secret key for JWT signing — must be set via JWT_SECRET env var.
@@ -90,7 +91,8 @@ export const protect = (req: AuthRequest, res: Response, next: NextFunction) => 
     try {
         const decoded = jwt.verify(token, SECRET_KEY) as UserTokenPayload;
         logger.debug('TokenManager.verifyToken() -> token verified!');
-        req.user = decoded;
+        // Doc: Normalize once here so every controller's req.user.email matches stored emails.
+        req.user = { ...decoded, email: normalizeEmail(decoded.email) };
         next();
     } catch(error) {
         logger.error('TokenManager.verifyToken() -> Token failed verification', {method: req.method, path: req.originalUrl, ip: req.ip, errorName: error instanceof Error ? error.name : 'Unknown'});
@@ -113,7 +115,7 @@ export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFu
         return next();
     }
     try {
-        const user = await prisma.user.findUnique({ where: { email: email.toUpperCase() }, select: { isAdmin: true } });
+        const user = await prisma.user.findUnique({ where: { email: normalizeEmail(email) }, select: { isAdmin: true } });
         if (user?.isAdmin) {
             return next();
         }
