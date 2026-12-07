@@ -32,5 +32,4 @@
 - `/subscription/webhook` must keep its `express.raw()` parser mounted **before** `express.json()` in `app.ts`.
 - Stripe isn't integrated. `subscription.service.ts` mentions `.claude/plans/subscription-payment-design.md`, but **that file no longer exists**.
 - Free tier: a user may own or belong to **one** league in total (`isOverFreeLeagueLimit`). Paying members are exempt, but nobody can pay yet.
-- Look images live in two places: LookFinder uploads to S3 (`images/<franchise>/<season>/<episode>/`), but the web's weekly survey shows images **bundled into the web repo** (`src/components/data/queens/weekly-survey/`).
 - `build_and_run.sh` runs `node dist/app.js`, which only builds the app and never calls `listen`. Use `npm start` (`dist/server.js`).

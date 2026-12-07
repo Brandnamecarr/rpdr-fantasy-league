@@ -239,3 +239,12 @@ export interface SubscriptionStatus {
 export interface RestoreFromBackupBody {
     date?: string;
 }
+
+// Doc: One queen's runway look for an episode, returned by GET /leagueOps/getSurveyLooks.
+// Doc: `name` is the DB queen's exact name; `imageKey` is the S3 key under
+// Doc: images/{franchise}/{season}/weekly-survey/{episode}/, and `imageUrl` its public URL.
+export interface SurveyLook {
+    name: string;
+    imageKey: string;
+    imageUrl: string;
+}

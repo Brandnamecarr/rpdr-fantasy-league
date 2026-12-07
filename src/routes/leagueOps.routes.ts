@@ -33,6 +33,8 @@ router.post("/increaseLeagueSize", leagueOpsController.increaseLeagueSize);
 router.get("/getOpenSurveys", leagueOpsController.getOpenSurveys);
 // Doc: GET /leagueOps/getAllSurveys - Returns all surveys (open + closed) for the authenticated user's franchise/seasons
 router.get("/getAllSurveys", leagueOpsController.getAllSurveys);
+// Doc: GET /leagueOps/getSurveyLooks?franchise=&season=&episode= - Returns the S3 runway looks for one episode ([{name, imageKey, imageUrl}])
+router.get("/getSurveyLooks", leagueOpsController.getSurveyLooks);
 // Doc: POST /leagueOps/openFanSurvey - Opens (or updates) a survey window (body: {franchise, season, episode, startDate?, endDate?})
 router.post("/openFanSurvey", requireAdmin, leagueOpsController.openFanSurvey);
 // Doc: POST /leagueOps/submitFanSurvey - Store one fan survey response per user per episode (body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed})

@@ -9,6 +9,7 @@ import { BracketName } from '@prisma/client';
 import prisma from '../db/prisma.client';
 import logger from '../util/logger/LoggerImpl';
 import { putFile, listKeys } from '../util/aws/S3Manager';
+import { buildLookImagePrefix } from '../util/aws/lookImages';
 import { getByFranchiseAndSeason } from '../services/queen.service';
 import { openFanSurvey } from '../services/leagueOps.service';
 import { WorkflowDefinition, WorkflowInput, LookFinderInput } from '../types/domain-types';
@@ -40,9 +41,10 @@ function parseLookFinderInput(input?: WorkflowInput): LookFinderInput {
     return { franchise, season, episode, bracketName: bracketName as BracketName | undefined };
 }
 
-// Doc: S3 key prefix images are stored/looked-up under for a given franchise/season/episode.
+// Doc: S3 key prefix images are stored/looked-up under for a given franchise/season/episode
+// Doc: (images/{franchise}/{season}/weekly-survey/{episode}/, see util/aws/lookImages.ts).
 const buildPrefix = ({ franchise, season, episode }: LookFinderInput): string =>
-    `images/${franchise}/${season}/${episode}/`;
+    buildLookImagePrefix(franchise, season, episode);
 
 // Doc: Normalizes a queen name or filename stem for comparison (lowercase, punctuation/spaces -> dashes).
 const slugify = (value: string): string =>
@@ -331,7 +333,7 @@ async function resolveBracketQueenNames(franchise: string, season: number, brack
 
 // Doc: Step 1 — scrapes this episode's runway-theme look photo for every queen tabbed on the
 // Doc: franchise/season's fandom wiki Looks page, and uploads each to S3 under this episode's prefix,
-// Doc: named after the matching DB queen (images/{franchise}/{season}/{episode}/{queenName}.{ext}).
+// Doc: named after the matching DB queen (images/{franchise}/{season}/weekly-survey/{episode}/{queenName}.{ext}).
 // Doc: If bracketName is given, scraped names are only matched against that bracket's roster instead
 // Doc: of the full season roster — otherwise all queens for that franchise/season are candidates.
 async function scrapeQueenImages(input?: WorkflowInput): Promise<string> {

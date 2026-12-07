@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import * as leagueOpsService from '../services/leagueOps.service';
+import { getSurveyLooks as listSurveyLooks } from '../services/surveyLooks.service';
 import logger from "../util/logger/LoggerImpl";
 import * as leagueService from '../services/league.service';
 import { isOverFreeLeagueLimit } from '../services/subscription.service';
@@ -393,6 +394,24 @@ export const getTalliedFanSurveyResults = async (req: Request, res: Response) =>
     } catch (error) {
         logger.error('LeagueOps.Controller.ts: getTalliedFanSurveyResults() - error', { error });
         return res.status(500).json({ Error: 'Error fetching fan survey results' });
+    }
+};
+
+// Doc: Returns the runway looks uploaded to S3 for one episode, one per queen ([] if none yet).
+// Doc: Query: ?franchise=&season=&episode=
+export const getSurveyLooks = async (req: Request, res: Response) => {
+    const franchise = typeof req.query.franchise === 'string' ? req.query.franchise : '';
+    const season = Number(req.query.season);
+    const episode = Number(req.query.episode);
+    if (!franchise || !Number.isInteger(season) || !Number.isInteger(episode) || season < 1 || episode < 1) {
+        return res.status(400).json({ Error: 'franchise, season and episode are required' });
+    }
+    try {
+        const looks = await listSurveyLooks(franchise, season, episode);
+        return res.status(200).json(looks);
+    } catch (error) {
+        logger.error('LeagueOps.Controller.ts: getSurveyLooks() - error', { franchise, season, episode, error });
+        return res.status(500).json({ Error: 'Error fetching survey looks' });
     }
 };
 
