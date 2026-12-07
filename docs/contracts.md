@@ -13,7 +13,7 @@
 | Error body | `{ Error: string }` | `postDataToServer` reads `message`, `error` or `Error`. **`getDataFromServer` reads only `message`/`error`**, so backend errors on GET requests show up as a generic message. `adminFetch` reads `Error`. |
 | Workflow IDs and step names | `workflows/*.ts` (`id`, `steps[].name`) registered in `workflow.definitions.ts` | Hardcoded `WORKFLOWS` list in `components/Admin/WorkflowsTab.tsx` (`id`, `stepNames`, `requiresInput`) |
 | Workflow inputs | `LookFinderInput`, `SendEmailInput`, `SendNotificationInput`, `DatabaseRestoreInput` in `types/domain-types.ts` | Input forms in `WorkflowsTab.tsx` |
-| Email casing | Stored UPPERCASE. `/users/auth` and `/users/create` uppercase the input and return the stored email. | After login, `AuthContext` keeps the **server-returned (uppercase)** email and sends it in later requests. See [gotchas.md](gotchas.md). |
+| Email casing | Stored trimmed and UPPERCASE in every column. The server normalizes every email it's sent, so clients may send any case. `/users/auth` and `/users/create` return the stored email. | After login, `AuthContext` keeps the **server-returned (uppercase)** email and sends it in later requests. See [gotchas.md](gotchas.md). |
 | Admin identity | `ADMIN_EMAIL` env var (compared case-insensitively) | `VITE_ADMIN_EMAIL` is compared with `===` against the uppercase email, so **it must be uppercase**. It only decides whether to show admin UI and isn't a security boundary. |
 
 ## Routes

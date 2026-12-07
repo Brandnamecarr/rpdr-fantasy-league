@@ -1,5 +1,6 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
+import { normalizeEmail } from '../util/email/normalizeEmail';
 import { SubscriptionStatus } from "../types/api-types";
 
 // Doc: NOT_IMPLEMENTED — no Stripe integration exists yet. This function intentionally does no
@@ -19,7 +20,8 @@ export const startMembership = async (email: string): Promise<never> => {
 // Doc: call (and the DB flag flip) are left as a TODO for when real subscriptions can exist.
 // Doc: Args: email (string) - the requesting user's email
 // Doc: Throws: 'NO_ACTIVE_SUBSCRIPTION' if the user has no stripeSubscriptionId on file.
-export const cancelMembership = async (email: string): Promise<void> => {
+export const cancelMembership = async (rawEmail: string): Promise<void> => {
+    const email = normalizeEmail(rawEmail);
     const user = await prisma.user.findUniqueOrThrow({ where: { email }, include: { membership: true } });
 
     if (!user.membership?.hasActiveMembership || !user.membership?.stripeSubscriptionId) {
@@ -37,7 +39,8 @@ export const cancelMembership = async (email: string): Promise<void> => {
 // Doc: user has no Membership row yet (no row is ever created until a real subscription exists).
 // Doc: Args: email (string) - the requesting user's email
 // Doc: Returns: Promise<SubscriptionStatus>
-export const getSubscriptionStatus = async (email: string): Promise<SubscriptionStatus> => {
+export const getSubscriptionStatus = async (rawEmail: string): Promise<SubscriptionStatus> => {
+    const email = normalizeEmail(rawEmail);
     logger.debug('Subscription.Service.ts: getSubscriptionStatus() - fetching cached membership status', { email });
     const user = await prisma.user.findUniqueOrThrow({ where: { email }, include: { membership: true } });
 
@@ -62,7 +65,8 @@ export const handleWebhook = async (): Promise<void> => {
 // Doc: participation has to be counted this way rather than via a relation.
 // Doc: Args: email (string) - the user's email
 // Doc: Returns: Promise<boolean> - true if the user is free-tier and already in >=1 league
-export const isOverFreeLeagueLimit = async (email: string): Promise<boolean> => {
+export const isOverFreeLeagueLimit = async (rawEmail: string): Promise<boolean> => {
+    const email = normalizeEmail(rawEmail);
     const user = await prisma.user.findUniqueOrThrow({ where: { email }, include: { membership: true } });
     if (user.membership?.hasActiveMembership) return false;
 

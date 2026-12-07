@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import * as userService from "../services/user.service";
 import * as passwordManager from "../util/credentials/PasswordManager";
 import * as tokenManager from '../util/credentials/TokenManager';
+import { normalizeEmail } from '../util/email/normalizeEmail';
 import * as notificationService from '../services/notification.service';
 import logger from "../util/logger/LoggerImpl";
 import { UserTokenPayload, CaughtError } from "../types/domain-types";
@@ -39,8 +40,11 @@ export const getAllEmails = async (_req: Request, res: Response) => {
 // Doc: Route: Likely POST /users/register or POST /users
 export const createUser = async (req: Request, res: Response) => {
     const {email: rawEmail, password, displayName} = req.body;
-    const email = rawEmail?.toUpperCase();
+    const email = typeof rawEmail === 'string' ? normalizeEmail(rawEmail) : undefined;
     logger.debug('User.Controller.ts: createUser() called with email: ', {email});
+    if (!email) {
+        return res.status(400).json({Error: "Missing required 'email' field"});
+    }
 
     // handle the hashing of the password here //
     try {
@@ -94,7 +98,7 @@ export const getUserRecord = async (req: Request, res: Response) => {
 // Doc: Route: Likely POST /users/login or POST /users/auth
 export const authenticateUser = async (req: Request, res: Response) => {
     const {email: rawEmail, password} = req.body;
-    const email = rawEmail?.toUpperCase();
+    const email = typeof rawEmail === 'string' ? normalizeEmail(rawEmail) : undefined;
     const clientIP = req.ip;
 
     logger.info("User.Controller: authenticateUser() - Authentication attempt initiated", {email, clientIP});

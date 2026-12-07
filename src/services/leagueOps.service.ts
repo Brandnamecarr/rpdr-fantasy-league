@@ -1,5 +1,6 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
+import { normalizeEmail } from '../util/email/normalizeEmail';
 
 import { getLeague } from "./league.service";
 import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./queen.service";
@@ -257,9 +258,10 @@ export const validateBracketSelection = async (franchise: string, season: number
 // Doc: global prisma client, but callers that need this to participate in a larger transaction (e.g. approveJoinRequest below) can pass their `tx`.
 // Doc: Returns: Promise<Roster | null> - The created roster record or null if user already in league or league is full
 export const addUserToLeague = async (
-    email: string, teamName: string, league: League, queens: Array<string>, franchise: string, season: number,
+    rawEmail: string, teamName: string, league: League, queens: Array<string>, franchise: string, season: number,
     client: Prisma.TransactionClient | typeof prisma = prisma
 ) => {
+    const email = normalizeEmail(rawEmail);
     logger.debug('leagueOps.service.ts: addUserToLeague: ', {email: email, name: league.id});
 
     // 1. Check to see if user is already registered for this league.
@@ -309,7 +311,8 @@ export const addUserToLeague = async (
 // Doc: Removes a user from a league by filtering them out of the users array.
 // Doc: Args: email (string) - User email to remove, league (League) - League object to remove user from
 // Doc: Returns: Promise<void> - TODO: Should also remove the roster record
-export const removeUserFromLeague = async (email: string, league: League) => {
+export const removeUserFromLeague = async (rawEmail: string, league: League) => {
+    const email = normalizeEmail(rawEmail);
     logger.info('LeagueOps.Service.ts: removeUserFromLeague() - attempting to remove user', {email, leagueName: league.leagueName});
     // 1. Check that the player is in the user list
     let isInUsers: boolean = league.users.includes(email);
@@ -350,7 +353,8 @@ export const removeUserFromLeague = async (email: string, league: League) => {
 // Doc: league (League) - the league being requested, franchise (string), season (number)
 // Doc: Throws: 'ALREADY_MEMBER' | 'LEAGUE_FULL' | 'FREE_TIER_LEAGUE_LIMIT' | 'PENDING_REQUEST_EXISTS'
 // Doc: Returns: Promise<LeagueJoinRequest> - the created PENDING request
-export const createJoinRequest = async (email: string, teamName: string, queens: Array<string>, league: League, franchise: string, season: number) => {
+export const createJoinRequest = async (rawEmail: string, teamName: string, queens: Array<string>, league: League, franchise: string, season: number) => {
+    const email = normalizeEmail(rawEmail);
     logger.info('LeagueOps.Service.ts: createJoinRequest() - request received', {email, leagueName: league.leagueName});
 
     if (league.users.includes(email)) {
@@ -409,7 +413,8 @@ export const createJoinRequest = async (email: string, teamName: string, queens:
 // Doc: Args: requestId (number), requestingEmail (string) - must be the league's owner
 // Doc: Throws: 'REQUEST_NOT_FOUND' | 'LEAGUE_NOT_FOUND' | 'NOT_OWNER' | 'REQUEST_NOT_PENDING' | 'FREE_TIER_LEAGUE_LIMIT' | 'LEAGUE_FULL'
 // Doc: Returns: Promise<{request: LeagueJoinRequest, roster: Roster}>
-export const approveJoinRequest = async (requestId: number, requestingEmail: string) => {
+export const approveJoinRequest = async (requestId: number, rawRequestingEmail: string) => {
+    const requestingEmail = normalizeEmail(rawRequestingEmail);
     logger.info('LeagueOps.Service.ts: approveJoinRequest() - request received', {requestId, requestingEmail});
 
     const request = await prisma.leagueJoinRequest.findUnique({ where: { id: requestId } });
@@ -481,7 +486,8 @@ export const approveJoinRequest = async (requestId: number, requestingEmail: str
 // Doc: Args: requestId (number), requestingEmail (string) - must be the league's owner
 // Doc: Throws: 'REQUEST_NOT_FOUND' | 'LEAGUE_NOT_FOUND' | 'NOT_OWNER' | 'REQUEST_NOT_PENDING'
 // Doc: Returns: Promise<LeagueJoinRequest> - the updated (DENIED) request
-export const denyJoinRequest = async (requestId: number, requestingEmail: string) => {
+export const denyJoinRequest = async (requestId: number, rawRequestingEmail: string) => {
+    const requestingEmail = normalizeEmail(rawRequestingEmail);
     logger.info('LeagueOps.Service.ts: denyJoinRequest() - request received', {requestId, requestingEmail});
 
     const request = await prisma.leagueJoinRequest.findUnique({ where: { id: requestId } });
@@ -531,7 +537,8 @@ export const denyJoinRequest = async (requestId: number, requestingEmail: string
 // Doc: hydrate the owner's view of outstanding requests (e.g. beyond just their notifications).
 // Doc: Args: email (string) - the league owner's email
 // Doc: Returns: Promise<LeagueJoinRequest[]>
-export const getPendingJoinRequestsForOwner = async (email: string) => {
+export const getPendingJoinRequestsForOwner = async (rawEmail: string) => {
+    const email = normalizeEmail(rawEmail);
     logger.debug('LeagueOps.Service.ts: getPendingJoinRequestsForOwner() - fetching pending requests', {email});
 
     const ownedLeagues = await prisma.league.findMany({
@@ -622,7 +629,8 @@ export const openFanSurvey = async (
 
 // Doc: Returns open FanSurvey records for the franchise/seasons the user currently participates in,
 //      each decorated with a hasVoted flag indicating whether the user has already submitted.
-export const getOpenSurveysForUser = async (email: string) => {
+export const getOpenSurveysForUser = async (rawEmail: string) => {
+    const email = normalizeEmail(rawEmail);
     logger.info('LeagueOps.Service.ts: getOpenSurveysForUser() - fetching open surveys', {email});
     const now = new Date();
 
@@ -648,7 +656,8 @@ export const getOpenSurveysForUser = async (email: string) => {
 };
 
 // Doc: Returns all FanSurvey records (open + closed) for the user's franchise/seasons, each decorated with hasVoted.
-export const getAllSurveysForUser = async (email: string) => {
+export const getAllSurveysForUser = async (rawEmail: string) => {
+    const email = normalizeEmail(rawEmail);
     logger.info('LeagueOps.Service.ts: getAllSurveysForUser() - fetching all surveys', {email});
     const now = new Date();
 
@@ -675,10 +684,11 @@ export const getAllSurveysForUser = async (email: string) => {
 // Doc: Stores an individual fan survey response after verifying the survey is open and the user participates in that franchise/season.
 // Doc: Throws 'SURVEY_NOT_FOUND', 'SURVEY_CLOSED', 'NOT_ELIGIBLE', or a Prisma P2002 for duplicate submissions.
 export const submitFanSurvey = async (
-    franchise: string, season: number, episode: number, submittedBy: string,
+    franchise: string, season: number, episode: number, rawSubmittedBy: string,
     queenOfTheWeek: string, bottomOfTheWeek: string, lipSyncWinner: string,
     bestDressed: string, worstDressed: string
 ) => {
+    const submittedBy = normalizeEmail(rawSubmittedBy);
     logger.info('LeagueOps.Service.ts: submitFanSurvey() - storing fan survey response', {franchise, season, episode, submittedBy});
 
     const now = new Date();
@@ -819,11 +829,12 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
 // Doc: Args: franchise, season, submittedBy, winner, runnerUp, missCongeniality, bestDressed, fanFavorite, tradeOfTheSeason, mostImproved
 // Doc: Returns: Promise<SeasonFinaleResponse> - The created record
 export const submitSeasonFinale = async (
-    franchise: string, season: number, submittedBy: string,
+    franchise: string, season: number, rawSubmittedBy: string,
     winner: string, runnerUp: string, missCongeniality: string,
     bestDressed: string, fanFavorite: string, tradeOfTheSeason: string,
     mostImproved: string
 ) => {
+    const submittedBy = normalizeEmail(rawSubmittedBy);
     logger.info('LeagueOps.Service.ts: submitSeasonFinale() - storing response', {franchise, season, submittedBy});
     return prisma.seasonFinaleResponse.create({
         data: {

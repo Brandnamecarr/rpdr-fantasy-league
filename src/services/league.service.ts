@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import prisma from "../db/prisma.client";
 import { AvailableLeague, AvailableLeaguesPage } from "../types/api-types";
 import logger from "../util/logger/LoggerImpl";
+import { normalizeEmail, normalizeEmails } from '../util/email/normalizeEmail';
 
 // Doc: Queries the database for a specific league by name, franchise, and season.
 // Doc: Args: leaguename (string) - The league name, franchise (string) - The franchise name, season (number) - The season number
@@ -30,7 +31,7 @@ const makeNewRoster = async (leagueName: string, franchise: string, season: numb
             franchise: franchise,
             season: season,
             teamName: teamName,
-            username: email,
+            username: normalizeEmail(email),
             queens: queens,
             currentPoints: 0
         },
@@ -48,7 +49,9 @@ export const getAllLeagues = () => {
 // Doc: Creates a new league in the database and creates a roster for the owner.
 // Doc: Args: leaguename (string) - League name, owner (string) - Owner email, users (Array<string>) - Array of user emails, maxPlayers (number) - Max players allowed, maxQueensPerTeam (number) - Max queens per team, franchise (string) - Franchise name, season (number) - Season number, teamName (string) - Owner's team name, queens (string[]) - Owner's selected queens
 // Doc: Returns: Promise<League | null> - The created league record or null on failure
-export const createLeague = async (leaguename: string, owner: string, users: Array<string>, maxPlayers: number, maxQueensPerTeam: number, franchise: string, season: number, teamName: string, queens: string[]) => {
+export const createLeague = async (leaguename: string, rawOwner: string, rawUsers: Array<string>, maxPlayers: number, maxQueensPerTeam: number, franchise: string, season: number, teamName: string, queens: string[]) => {
+    const owner = normalizeEmail(rawOwner);
+    const users = normalizeEmails(rawUsers);
     logger.debug('League.Service.ts: creatingLeague with name: ', {leaguename, owner, users, maxPlayers, maxQueensPerTeam});
 
     const newLeague = await prisma.$transaction(async (tx) => {
@@ -112,7 +115,7 @@ export const getLeaguesByUser = (email: string) => {
     return prisma.league.findMany({
         where: {
             users: {
-                has: email,
+                has: normalizeEmail(email),
             },
         },
         select: {
@@ -149,7 +152,7 @@ const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
 export const searchAvailableLeagues = async ({ email, q, franchise, season, page, pageSize }: AvailableLeaguesSearch): Promise<AvailableLeaguesPage> => {
     logger.debug('League.Service.ts: searchAvailableLeagues() - searching', { q, franchise, season, page, pageSize });
 
-    const caller = email.toUpperCase();
+    const caller = normalizeEmail(email);
     const playerCount = Prisma.sql`COALESCE(array_length(l."users", 1), 0)`;
     const conditions = [
         Prisma.sql`${playerCount} < l."maxPlayers"`,
@@ -189,7 +192,7 @@ export const getInactiveLeaguesByUser = async (email: string) => {
     logger.debug('League.Service.ts: getInactiveLeaguesByUser() - fetching archived leagues for user', {email});
 
     return prisma.leagueHistory.findMany({
-        where: { users: { has: email } },
+        where: { users: { has: normalizeEmail(email) } },
     });
 };
 

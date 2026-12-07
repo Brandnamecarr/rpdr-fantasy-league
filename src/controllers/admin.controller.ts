@@ -8,6 +8,7 @@ import * as logService from '../services/log.service';
 import * as workflowService from '../services/workflow.service';
 import * as adminService from '../services/admin.service';
 import { generateToken, ADMIN_EMAILS } from '../util/credentials/TokenManager';
+import { normalizeEmail } from '../util/email/normalizeEmail';
 import { RestoreDatabaseBody, RestoreFromBackupBody } from '../types/api-types';
 
 // Doc: Parses a date query param — matches the convention in activeSeasons.controller.ts (accepts MM-DD-YYYY).
@@ -37,7 +38,8 @@ export const getAllUsers = async (_req: Request, res: Response) => {
 // Doc: Body: { email: string, newPassword: string }
 // Doc: Route: POST /admin/resetPassword
 export const resetUserPassword = async (req: Request, res: Response) => {
-    const { email, newPassword } = req.body;
+    const { email: rawEmail, newPassword } = req.body;
+    const email = typeof rawEmail === 'string' ? normalizeEmail(rawEmail) : '';
     if (!email || !newPassword) {
         return res.status(400).json({ Error: 'email and newPassword are required' });
     }

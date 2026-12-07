@@ -14,7 +14,7 @@
 | Topic | Do | Legacy you'll see (don't copy it) |
 |---|---|---|
 | Identity | `const email = req.user!.email` on `protect` routes, typed with `AuthRequest<Body>` | an `email` taken from the body or query |
-| Emails | Uppercase before any lookup or compare | mixed |
+| Emails | `normalizeEmail()` before any write, lookup or compare | `.toUpperCase()` inline, or nothing |
 | Error response | `res.status(4xx/5xx).json({ Error: 'Human readable message' })` | `{ Message }`, 404 for a hashing failure |
 | Service errors | Throw a string code (`throw new Error('LEAGUE_FULL')`) and map it in the controller. Return `null` for "not found". | sentinel strings returned as values (`'ALREADY_COMPUTED'`) |
 | Functions | `export const fn = async (...) => {}` | the occasional `export async function` |
