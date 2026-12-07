@@ -15,10 +15,8 @@ router.get("/getAllLeagues", leagueController.getAllLeagues);
 router.get("/allUserLeagues", leagueController.getLeaguesByUser);
 // Doc: GET /league/inactiveUserLeagues?email=user@example.com - Retrieves leagues the user is in that belong to INACTIVE seasons
 router.get("/inactiveUserLeagues", leagueController.getInactiveLeaguesByUser);
-// Doc: GET /league/getAvailableLeagues - Retrieves leagues with available spots
+// Doc: GET /league/getAvailableLeagues?q=&franchise=&season=&page=1&pageSize=20 - One page of leagues with a spot left that the caller isn't in; returns {leagues, total, page, pageSize}, no emails
 router.get("/getAvailableLeagues", leagueController.getAvailableLeagues);
-// Doc: GET /league/getAvailableByFranAndSeason?franchise=US&season=16 - Retrieves available leagues by franchise and season
-router.get("/getAvailableByFranAndSeason", leagueController.getAvailByFranAndSeason);
 
 // Doc: POST /league/getLeague - Retrieves a specific league (body: {leagueName, franchise, season})
 router.post("/getLeague", leagueController.getLeague);
