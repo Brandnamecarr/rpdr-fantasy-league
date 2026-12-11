@@ -27,7 +27,7 @@
 
 - Only run **one server instance**. The survey scheduler and the in-memory workflow status map are per process.
 - The admin Logs tab reads the container's own `logs/app.log`. Logs from before a redeploy or from other tasks aren't there; use CloudWatch for those.
-- `/subscription/webhook` must keep its `express.raw()` parser mounted **before** `express.json()` in `app.ts`.
+- `/subscription/webhook` needs an `express.raw()` parser mounted **before** `express.json()` in `app.ts`. While subscriptions are shelved (#159), the parser and the `/subscription` mount are both commented out. Restore them together.
 - Stripe isn't integrated. `subscription.service.ts` mentions `.claude/plans/subscription-payment-design.md`, but **that file no longer exists**.
-- Free tier: a user may own or belong to **one** league in total (`isOverFreeLeagueLimit`). Paying members are exempt, but nobody can pay yet.
+- Subscriptions are shelved (#159), so there is **no league cap**: a user may own or join any number of leagues. The 1-league free-tier check (`isOverFreeLeagueLimit`) is commented out at every call site. Search `SUBSCRIPTION-SHELVED` to find everything to restore.
 - `build_and_run.sh` runs `node dist/app.js`, which only builds the app and never calls `listen`. Use `npm start` (`dist/server.js`).

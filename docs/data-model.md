@@ -15,13 +15,13 @@ Only two real Prisma relations exist: `User → Membership` and `FanSurvey → F
 
 Consequences:
 - Renaming a queen or changing a user's email **won't** cascade. Every array and string reference keeps the old value.
-- League membership is `League.users: String[]` rather than a join table. To count a user's leagues, query `OR: [{ owner: email }, { users: { has: email } }]` (see `isOverFreeLeagueLimit`).
+- League membership is `League.users: String[]` rather than a join table. To count a user's leagues, query `OR: [{ owner: email }, { users: { has: email } }]` (see `isOverFreeLeagueLimit` in `subscription.service.ts`, unused while subscriptions are shelved).
 - `League.leagueName` is **globally unique** across every franchise and season, not just within one season.
 - `Roster` has no unique constraint. Code has to check that a user isn't already in a league before adding them.
 
 ## Tables by area
 
-- **Users:** `User`, which has email unique and uppercased, a bcrypt `password`, an optional `displayName`, and `isAdmin`. `Membership` is one-to-one with `User` and holds the Stripe fields, all unused so far.
+- **Users:** `User`, which has email unique and uppercased, a bcrypt `password`, an optional `displayName`, and `isAdmin`. `Membership` is one-to-one with `User` and holds the Stripe fields, all unused. Subscriptions are shelved (#159); the table and its migrations stay.
 - **Seasons:** `ActiveSeasons` has one row per `(franchise, season)` and carries the status, premiere date, and bracket configuration. `Bracket` has one row per `(franchise, season, bracketName)`, and its `queens[]` holds queen names.
 - **Play:** `League`, `Roster`, `LeagueJoinRequest`.
 - **Results:** `EpisodeResult` has one row per episode. `FanSurvey` is a survey window for one episode, and holds that episode's `runwayTheme` (saved by LookFinder, null if unknown). The web shows the theme in the survey popup. `FanSurveyData` holds one vote per user per survey. `SeasonFinaleResponse` holds one vote per user per season.

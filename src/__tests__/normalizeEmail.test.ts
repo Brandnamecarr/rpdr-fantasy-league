@@ -102,13 +102,15 @@ describe('services store emails uppercase', () => {
     });
 
     it('createJoinRequest stores the requester uppercase', async () => {
-        db.user.findUniqueOrThrow.mockResolvedValue({ membership: null });
-        db.league.count.mockResolvedValue(0);
+        // SUBSCRIPTION-SHELVED: see #159
+        // db.user.findUniqueOrThrow.mockResolvedValue({ membership: null });
+        // db.league.count.mockResolvedValue(0);
         db.leagueJoinRequest.findFirst.mockResolvedValue(null);
 
         await createJoinRequest('asker@x.com', 'Team', [], league(), 'USA', 19);
 
-        expect(db.user.findUniqueOrThrow.mock.calls[0][0].where.email).toBe('ASKER@X.COM');
+        // SUBSCRIPTION-SHELVED: see #159
+        // expect(db.user.findUniqueOrThrow.mock.calls[0][0].where.email).toBe('ASKER@X.COM');
         expect(db.leagueJoinRequest.create.mock.calls[0][0].data.requester).toBe('ASKER@X.COM');
     });
 
