@@ -23,7 +23,7 @@ Consequences:
 
 - **Users:** `User`, which has email unique and uppercased, a bcrypt `password`, an optional `displayName`, and `isAdmin`. `Membership` is one-to-one with `User` and holds the Stripe fields, all unused. Subscriptions are shelved (#159); the table and its migrations stay.
 - **Seasons:** `ActiveSeasons` has one row per `(franchise, season)` and carries the status, premiere date, and bracket configuration. `Bracket` has one row per `(franchise, season, bracketName)`, and its `queens[]` holds queen names.
-- **Play:** `League`, `Roster`, `LeagueJoinRequest`.
+- **Play:** `League`, `Roster`, `LeagueJoinRequest`. `League.queenSelectionMode` defaults to `OPEN`. Only `createLeague` sets it, and no route changes it afterwards. In a `MANUAL` league every roster (and join request) starts with `queens: []` until the owner assigns queens with `PUT /leagueOps/assignQueens`. `LeagueHistory` does not keep the mode.
 - **Results:** `EpisodeResult` has one row per episode. `FanSurvey` is a survey window for one episode, and holds that episode's `runwayTheme` (saved by LookFinder, null if unknown). The web shows the theme in the survey popup. `FanSurveyData` holds one vote per user per survey. `SeasonFinaleResponse` holds one vote per user per season.
 - **History:** `LeagueHistory` and `RosterHistory` are copies of the live rows. They keep `originalLeagueId`/`originalRecordId` and add `archivedAt`.
 - **Ops:** `Notification` and `WorkflowExecutionResults` (completed workflow runs).
@@ -39,6 +39,6 @@ Calling it again for the same season does nothing. Code that reads past seasons 
 
 ## Enums
 
-Prisma enums: `QueenStatus`, `ActivityStatus` (`UPCOMING`/`ACTIVE`/`INACTIVE`), `BracketName` (`A`/`B`/`C`), `NotificationType`, `JoinRequestStatus`. The web repo copies some of them by hand in `src/components/utilities/types.ts`. See [contracts.md](contracts.md).
+Prisma enums: `QueenStatus`, `ActivityStatus` (`UPCOMING`/`ACTIVE`/`INACTIVE`), `BracketName` (`A`/`B`/`C`), `NotificationType`, `JoinRequestStatus`, `QueenSelectionMode` (`OPEN`/`MANUAL`). The web repo copies some of them by hand in `src/components/utilities/types.ts`. See [contracts.md](contracts.md).
 
 Point values are TypeScript enums in `src/enums/enums.ts` and aren't stored in the database. See [domain.md](domain.md#scoring).

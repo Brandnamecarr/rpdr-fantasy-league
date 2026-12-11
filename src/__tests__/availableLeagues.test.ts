@@ -58,6 +58,7 @@ describe('searchAvailableLeagues', () => {
         expect(sql).toContain('UPPER(l."owner") <>');
         expect(sql).toContain('unnest(l."users")');
         expect(sql).not.toContain('ILIKE');
+        expect(sql).toContain('l."queenSelectionMode"::text AS "queenSelectionMode"');
         expect(values).toContain('ME@X.COM');
         expect(values).not.toContain('me@x.com');
     });

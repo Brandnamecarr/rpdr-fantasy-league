@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, QueenSelectionMode } from "@prisma/client";
 import prisma from "../db/prisma.client";
 import { AvailableLeague, AvailableLeaguesPage } from "../types/api-types";
 import logger from "../util/logger/LoggerImpl";
@@ -48,11 +48,12 @@ export const getAllLeagues = () => {
 
 // Doc: Creates a new league in the database and creates a roster for the owner.
 // Doc: Args: leaguename (string) - League name, owner (string) - Owner email, users (Array<string>) - Array of user emails, maxPlayers (number) - Max players allowed, maxQueensPerTeam (number) - Max queens per team, franchise (string) - Franchise name, season (number) - Season number, teamName (string) - Owner's team name, queens (string[]) - Owner's selected queens
+// Doc: queenSelectionMode (QueenSelectionMode, default OPEN) - MANUAL stores the owner's roster with queens: []
 // Doc: Returns: Promise<League | null> - The created league record or null on failure
-export const createLeague = async (leaguename: string, rawOwner: string, rawUsers: Array<string>, maxPlayers: number, maxQueensPerTeam: number, franchise: string, season: number, teamName: string, queens: string[]) => {
+export const createLeague = async (leaguename: string, rawOwner: string, rawUsers: Array<string>, maxPlayers: number, maxQueensPerTeam: number, franchise: string, season: number, teamName: string, queens: string[], queenSelectionMode: QueenSelectionMode = QueenSelectionMode.OPEN) => {
     const owner = normalizeEmail(rawOwner);
     const users = normalizeEmails(rawUsers);
-    logger.debug('League.Service.ts: creatingLeague with name: ', {leaguename, owner, users, maxPlayers, maxQueensPerTeam});
+    logger.debug('League.Service.ts: creatingLeague with name: ', {leaguename, owner, users, maxPlayers, maxQueensPerTeam, queenSelectionMode});
 
     const newLeague = await prisma.$transaction(async (tx) => {
         const league = await tx.league.create({
@@ -64,6 +65,7 @@ export const createLeague = async (leaguename: string, rawOwner: string, rawUser
                 maxQueensPerTeam,
                 franchise,
                 season,
+                queenSelectionMode,
             },
         });
 
@@ -74,7 +76,7 @@ export const createLeague = async (leaguename: string, rawOwner: string, rawUser
                 season,
                 teamName,
                 username: owner,
-                queens,
+                queens: queenSelectionMode === QueenSelectionMode.MANUAL ? [] : queens,
                 currentPoints: 0,
             },
         });
@@ -82,7 +84,7 @@ export const createLeague = async (leaguename: string, rawOwner: string, rawUser
         return league;
     });
 
-    logger.info('League.Service.ts: createLeague() - league and owner roster created successfully', {leaguename, owner, franchise, season});
+    logger.info('League.Service.ts: createLeague() - league and owner roster created successfully', {leaguename, owner, franchise, season, queenSelectionMode});
     return newLeague;
 };
 
@@ -148,7 +150,7 @@ const escapeLike = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
 // Doc: returns the requested page. Leaves out leagues the caller owns or plays in (emails compared
 // Doc: case-insensitively). q matches leagueName case-insensitively, wildcards taken literally.
 // Doc: Never returns emails: member count and spots left replace users, and the owner's
-// Doc: displayName (null if unset) replaces owner.
+// Doc: displayName (null if unset) replaces owner. Each row also carries queenSelectionMode ('OPEN' | 'MANUAL').
 export const searchAvailableLeagues = async ({ email, q, franchise, season, page, pageSize }: AvailableLeaguesSearch): Promise<AvailableLeaguesPage> => {
     logger.debug('League.Service.ts: searchAvailableLeagues() - searching', { q, franchise, season, page, pageSize });
 
@@ -167,6 +169,7 @@ export const searchAvailableLeagues = async ({ email, q, franchise, season, page
     const [rows, counts] = await prisma.$transaction([
         prisma.$queryRaw<Omit<AvailableLeague, 'spotsLeft'>[]>`
             SELECT l."id", l."leagueName", l."franchise", l."season", l."maxPlayers", l."maxQueensPerTeam",
+                   l."queenSelectionMode"::text AS "queenSelectionMode",
                    ${playerCount}::int AS "playerCount", u."displayName" AS "ownerDisplayName"
             FROM "League" l
             LEFT JOIN "User" u ON UPPER(u."email") = UPPER(l."owner")

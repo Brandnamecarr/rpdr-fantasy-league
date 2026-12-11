@@ -29,7 +29,7 @@ src/
 
 A request passes through these middlewares in order:
 1. `trust proxy` (so `req.ip` is the real client IP behind the ALB).
-2. CORS, restricted to the `CORS_ORIGIN` origin and to `GET`/`POST`/`PATCH`.
+2. CORS, restricted to the `CORS_ORIGIN` origin and to `GET`/`POST`/`PATCH`/`PUT`.
 3. `express.json()`.
 
 The `/subscription/webhook` raw parser is commented out while subscriptions are shelved (#159). If it comes back, it must sit before `express.json()` again.

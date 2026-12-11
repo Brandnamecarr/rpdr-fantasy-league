@@ -36,7 +36,7 @@ const db = prisma as unknown as {
 
 const league = (overrides: Partial<League> = {}): League => ({
     id: 1, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: 'OWNER@X.COM', users: ['OWNER@X.COM'],
-    maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, ...overrides,
+    maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, queenSelectionMode: 'OPEN', ...overrides,
 });
 
 beforeEach(() => {

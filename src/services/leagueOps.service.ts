@@ -10,7 +10,7 @@ import * as notificationService from "./notification.service";
 import {League, Roster, User, BracketName, Prisma} from '@prisma/client';
 import { TalliedEpisodeSurvey } from '../types/domain-types';
 import {WeeklyBonusPoints, PointManipulation, LeaguePointAwards, FanSurveyPoints} from '../enums/enums';
-import { QueenStatus, JoinRequestStatus, NotificationType } from "@prisma/client";
+import { QueenStatus, JoinRequestStatus, NotificationType, QueenSelectionMode } from "@prisma/client";
 
 // Doc: Helper function that calculates point changes for queens based on weekly episode results.
 // Doc: Args: maxiWinner (string[]) - Maxi challenge winners, isSnatchGame (boolean) - Whether episode is Snatch Game, miniWinner (string[]) - Mini challenge winners, topQueens (string[]) - Top placement queens, safeQueens (string[]) - Safe queens, bottomQueens (string[]) - Bottom placement queens, lipSyncWinner (string[]) - Lip sync winners, eliminated (string[]) - Eliminated queens
@@ -238,6 +238,11 @@ export const weeklySurvey = async (franchise: string, season: number, toots: str
     return null;
 };
 
+// Doc: True when a registration sent no queens: queens is absent (undefined) or an empty array.
+// Doc: Any other value, including a non-array such as "Shea" or null, counts as sending queens.
+export const isQueensAbsentOrEmpty = (queens: unknown): boolean =>
+    queens === undefined || (Array.isArray(queens) && queens.length === 0);
+
 // Returns null if selection is valid, or an error message string if a bracket constraint is violated.
 export const validateBracketSelection = async (franchise: string, season: number, queens: string[]): Promise<string | null> => {
     const activeSeason = await prisma.activeSeasons.findFirst({ where: { franchise, season } });
@@ -253,10 +258,22 @@ export const validateBracketSelection = async (franchise: string, season: number
     return null;
 };
 
+// Doc: Validates the queens sent with a registration (direct join or join request) for this league's mode.
+// Doc: MANUAL: the owner assigns queens, so anything other than absent or [] is an error; bracket and count rules are skipped.
+// Doc: OPEN: delegates to validateBracketSelection, unchanged.
+// Doc: Returns: Promise<string | null> - an error message, or null when the queens are valid
+export const validateRegistrationQueens = async (league: League, queens: unknown): Promise<string | null> => {
+    if (league.queenSelectionMode === QueenSelectionMode.MANUAL) {
+        return isQueensAbsentOrEmpty(queens) ? null : "This league's owner assigns queens, so registration must not include any";
+    }
+    return validateBracketSelection(league.franchise, league.season, queens as string[]);
+};
+
 // Doc: Adds a user to a league and creates their roster if there's space and they're not already a member.
 // Doc: Args: email (string) - User email, teamName (string) - Team name, league (League) - League object to join, queens (Array<string>) - Selected queens, franchise (string) - Franchise name, season (number) - Season number,
 // Doc: client (Prisma.TransactionClient | typeof prisma) - optional Prisma client to run these writes against; defaults to the
 // Doc: global prisma client, but callers that need this to participate in a larger transaction (e.g. approveJoinRequest below) can pass their `tx`.
+// Doc: For a MANUAL league the roster always starts with queens: [] (this also covers approveJoinRequest).
 // Doc: Returns: Promise<Roster | null> - The created roster record or null if user already in league or league is full
 export const addUserToLeague = async (
     rawEmail: string, teamName: string, league: League, queens: Array<string>, franchise: string, season: number,
@@ -294,7 +311,7 @@ export const addUserToLeague = async (
                     season: season,
                     teamName: teamName,
                     username: email,
-                    queens: queens,
+                    queens: league.queenSelectionMode === QueenSelectionMode.MANUAL ? [] : queens,
                     currentPoints: 0
                 },
             });
@@ -355,6 +372,70 @@ export const removeUserFromLeague = async (rawEmail: string, league: League, raw
     return { email, deletedRosters };
 };
 
+// Doc: Replaces one member's queens in a MANUAL league. Only the league owner may call it.
+// Doc: Args: rawRequestingEmail (string) - caller from the JWT, leagueName (string), rawUsername (string) - member whose roster changes,
+// Doc: queens (string[]) - the full new list ([] clears the roster)
+// Doc: Only Roster.queens is written: currentPoints and pointUpdates are kept. maxQueensPerTeam and bracket rules are not enforced.
+// Doc: Queens are exclusive within the league: the League row is locked FOR UPDATE inside the transaction, so concurrent
+// Doc: assignments in one league run one after another and the conflict check sees the earlier commit.
+// Doc: Throws: LEAGUE_NOT_FOUND, NOT_OWNER, NOT_MANUAL_LEAGUE, UNKNOWN_QUEEN, ROSTER_NOT_FOUND, QUEEN_TAKEN
+// Doc: Returns: Promise<Roster> - the updated roster
+export const assignQueens = async (rawRequestingEmail: string, leagueName: string, rawUsername: string, queens: string[]): Promise<Roster> => {
+    const requestingEmail = normalizeEmail(rawRequestingEmail);
+    const username = normalizeEmail(rawUsername);
+    logger.info('LeagueOps.Service.ts: assignQueens() - assigning queens', {leagueName, username, requestingEmail, queenCount: queens.length});
+
+    const league = await prisma.league.findUnique({ where: { leagueName } });
+    if (!league) {
+        logger.error('LeagueOps.Service.ts: assignQueens() - league not found', {leagueName});
+        throw new Error('LEAGUE_NOT_FOUND');
+    }
+    if (league.owner !== requestingEmail) {
+        logger.error('LeagueOps.Service.ts: assignQueens() - requester is not the owner', {requestingEmail, owner: league.owner});
+        throw new Error('NOT_OWNER');
+    }
+    if (league.queenSelectionMode !== QueenSelectionMode.MANUAL) {
+        logger.error('LeagueOps.Service.ts: assignQueens() - league is not a Manual league', {leagueName, queenSelectionMode: league.queenSelectionMode});
+        throw new Error('NOT_MANUAL_LEAGUE');
+    }
+
+    if (queens.length > 0) {
+        const found = await prisma.queen.findMany({
+            where: { franchise: league.franchise, season: league.season, name: { in: queens } },
+            select: { name: true },
+        });
+        const foundNames = new Set(found.map(q => q.name));
+        const unknown = queens.filter(q => !foundNames.has(q));
+        if (unknown.length > 0) {
+            logger.error('LeagueOps.Service.ts: assignQueens() - queen not in this franchise and season', {leagueName, unknown});
+            throw new Error('UNKNOWN_QUEEN');
+        }
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+        // Doc: Lock the league row so concurrent assignments in this league are serialized.
+        await tx.$queryRaw`SELECT "id" FROM "League" WHERE "id" = ${league.id} FOR UPDATE`;
+        const roster = await tx.roster.findFirst({ where: { leagueName, username } });
+        if (!roster) {
+            logger.error('LeagueOps.Service.ts: assignQueens() - member has no roster in this league', {leagueName, username});
+            throw new Error('ROSTER_NOT_FOUND');
+        }
+        if (queens.length > 0) {
+            const conflict = await tx.roster.findFirst({
+                where: { leagueName, recordId: { not: roster.recordId }, queens: { hasSome: queens } },
+            });
+            if (conflict) {
+                logger.error('LeagueOps.Service.ts: assignQueens() - a queen is already on another team', {leagueName, username, conflictRecordId: conflict.recordId});
+                throw new Error('QUEEN_TAKEN');
+            }
+        }
+        return tx.roster.update({ where: { recordId: roster.recordId }, data: { queens } });
+    });
+
+    logger.info('LeagueOps.Service.ts: assignQueens() - queens assigned', {leagueName, username, queenCount: queens.length});
+    return updated;
+};
+
 // Doc: Creates a pending request for a user to join a league, instead of granting membership
 // Doc: immediately (that instant-join behavior lives in addUserToLeague above and is still used
 // Doc: once a request is approved). Validates the same preconditions addUserToLeague enforces
@@ -402,7 +483,7 @@ export const createJoinRequest = async (rawEmail: string, teamName: string, quee
             season: season,
             requester: email,
             teamName: teamName,
-            queens: queens,
+            queens: league.queenSelectionMode === QueenSelectionMode.MANUAL ? [] : queens,
             status: JoinRequestStatus.PENDING,
         },
     });

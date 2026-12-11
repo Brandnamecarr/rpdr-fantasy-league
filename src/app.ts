@@ -31,7 +31,7 @@ app.set('trust proxy', true);
 const corsOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
 app.use(cors({
     origin: corsOrigin,
-    methods:['GET', 'POST', 'PATCH'],
+    methods:['GET', 'POST', 'PATCH', 'PUT'],
     credentials: false
 }));
 
