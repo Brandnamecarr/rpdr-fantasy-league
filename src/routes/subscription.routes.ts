@@ -1,3 +1,4 @@
+// SUBSCRIPTION-SHELVED: see #159. The subscription feature is shelved: app.ts does not mount /subscription and nothing calls isOverFreeLeagueLimit, so this file is unreferenced. Kept so the feature can be restored.
 // Doc: Route definitions for subscription/membership endpoints. Per the design doc
 // Doc: (.claude/plans/subscription-payment-design.md), all routes are JWT-protected except the
 // Doc: webhook, which Stripe calls directly and authenticates via signature (not yet implemented)

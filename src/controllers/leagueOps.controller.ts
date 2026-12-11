@@ -3,7 +3,8 @@ import * as leagueOpsService from '../services/leagueOps.service';
 import { getSurveyLooks as listSurveyLooks } from '../services/surveyLooks.service';
 import logger from "../util/logger/LoggerImpl";
 import * as leagueService from '../services/league.service';
-import { isOverFreeLeagueLimit } from '../services/subscription.service';
+// SUBSCRIPTION-SHELVED: see #159
+// import { isOverFreeLeagueLimit } from '../services/subscription.service';
 import { getSeasonRecord, getSurveyWindow } from '../services/activeSeasons.service';
 import {
     AuthRequest,
@@ -77,12 +78,13 @@ export const addUserToLeague = async (req: Request<unknown, unknown, AddUserToLe
         let league: League = result;
         logger.debug('LeagueOps.Controller.ts: Found league: ', {leagueName: league.leagueName});
 
-        // Doc: Free-tier users may only be in (own or join) one league total. Paying members
-        // Doc: (hasActiveMembership) are exempt. See subscription.service.ts's isOverFreeLeagueLimit().
-        if (await isOverFreeLeagueLimit(username)) {
-            logger.error('LeagueOps.Controller.ts: addUserToLeague() - user is over the free-tier league limit', {username, leagueName});
-            return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
-        }
+        // SUBSCRIPTION-SHELVED: see #159
+        // // Doc: Free-tier users may only be in (own or join) one league total. Paying members
+        // // Doc: (hasActiveMembership) are exempt. See subscription.service.ts's isOverFreeLeagueLimit().
+        // if (await isOverFreeLeagueLimit(username)) {
+        //     logger.error('LeagueOps.Controller.ts: addUserToLeague() - user is over the free-tier league limit', {username, leagueName});
+        //     return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
+        // }
 
         // Enforce bracket selection constraints when the season uses brackets
         const bracketError = await leagueOpsService.validateBracketSelection(league.franchise, league.season, queens);
@@ -455,9 +457,10 @@ export const requestToJoinLeague = async (req: AuthRequest<RequestToJoinLeagueBo
         if (err?.message === 'LEAGUE_FULL') {
             return res.status(409).json({ Error: 'This league is full' });
         }
-        if (err?.message === 'FREE_TIER_LEAGUE_LIMIT') {
-            return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
-        }
+        // SUBSCRIPTION-SHELVED: see #159
+        // if (err?.message === 'FREE_TIER_LEAGUE_LIMIT') {
+        //     return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
+        // }
         if (err?.message === 'PENDING_REQUEST_EXISTS') {
             return res.status(409).json({ Error: 'You already have a pending request to join this league' });
         }
@@ -489,9 +492,10 @@ export const approveJoinRequest = async (req: AuthRequest<JoinRequestIdBody>, re
         if (err?.message === 'REQUEST_NOT_PENDING') {
             return res.status(409).json({ Error: 'This request has already been resolved' });
         }
-        if (err?.message === 'FREE_TIER_LEAGUE_LIMIT') {
-            return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
-        }
+        // SUBSCRIPTION-SHELVED: see #159
+        // if (err?.message === 'FREE_TIER_LEAGUE_LIMIT') {
+        //     return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
+        // }
         if (err?.message === 'LEAGUE_FULL') {
             return res.status(409).json({ Error: 'This league is full' });
         }

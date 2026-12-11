@@ -1,3 +1,4 @@
+// SUBSCRIPTION-SHELVED: see #159. The subscription feature is shelved: app.ts does not mount /subscription and nothing calls isOverFreeLeagueLimit, so this file is unreferenced. Kept so the feature can be restored.
 import { Response } from "express";
 import * as subscriptionService from "../services/subscription.service";
 import logger from "../util/logger/LoggerImpl";

@@ -18,7 +18,7 @@
 | **Look** | A queen's runway photo for an episode. The fan survey's "dressed" categories show these. | S3 `images/<franchise>/<season>/weekly-survey/<episode>/<Queen Name>.<ext>`, uploaded by LookFinder and listed by `GET /leagueOps/getSurveyLooks` |
 | **Season finale poll** | A one-time vote per user per season on the season awards (winner, runner-up, Miss Congeniality, and so on). It opens for 7 days (`SEASON_FINALE_SURVEY_WINDOW_DAYS`). | `SeasonFinaleResponse` |
 | **Join request** | A request to join a league that the owner approves or denies, as an alternative to joining instantly. | `LeagueJoinRequest` |
-| **Membership** | A paid tier, but **Stripe isn't integrated yet**. Free users may own or belong to **one** league in total. | `Membership`, `subscription.service.ts` |
+| **Membership** | A paid tier, **shelved** (#159). Stripe isn't integrated, the `/subscription` routes aren't mounted, and the 1-league free-tier cap is lifted, so any user may own or join any number of leagues. | `Membership`, `subscription.service.ts` (unreferenced) |
 | **Workflow** | An admin-run job with an ordered list of steps (backup, scrape looks, send email…). | `src/workflows/` |
 
 ## Scoring

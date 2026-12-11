@@ -4,7 +4,8 @@ import { normalizeEmail } from '../util/email/normalizeEmail';
 
 import { getLeague } from "./league.service";
 import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./queen.service";
-import { isOverFreeLeagueLimit } from "./subscription.service";
+// SUBSCRIPTION-SHELVED: see #159
+// import { isOverFreeLeagueLimit } from "./subscription.service";
 import * as notificationService from "./notification.service";
 import {League, Roster, User, BracketName, Prisma} from '@prisma/client';
 import { TalliedEpisodeSurvey } from '../types/domain-types';
@@ -363,7 +364,8 @@ export const removeUserFromLeague = async (rawEmail: string, league: League, raw
 // Doc: carrying the new request's id so the frontend can render Approve/Deny actions.
 // Doc: Args: email (string) - requester's email, teamName (string), queens (string[]) - selections captured at request time so they're ready to use on approval,
 // Doc: league (League) - the league being requested, franchise (string), season (number)
-// Doc: Throws: 'ALREADY_MEMBER' | 'LEAGUE_FULL' | 'FREE_TIER_LEAGUE_LIMIT' | 'PENDING_REQUEST_EXISTS'
+// Doc: Throws: 'ALREADY_MEMBER' | 'LEAGUE_FULL' | 'PENDING_REQUEST_EXISTS'
+// Doc: SUBSCRIPTION-SHELVED: see #159. The free-tier check and its 'FREE_TIER_LEAGUE_LIMIT' throw are commented out below.
 // Doc: Returns: Promise<LeagueJoinRequest> - the created PENDING request
 export const createJoinRequest = async (rawEmail: string, teamName: string, queens: Array<string>, league: League, franchise: string, season: number) => {
     const email = normalizeEmail(rawEmail);
@@ -379,10 +381,11 @@ export const createJoinRequest = async (rawEmail: string, teamName: string, quee
         throw new Error('LEAGUE_FULL');
     }
 
-    if (await isOverFreeLeagueLimit(email)) {
-        logger.error('LeagueOps.Service.ts: createJoinRequest() - user is over the free-tier league limit', {email});
-        throw new Error('FREE_TIER_LEAGUE_LIMIT');
-    }
+    // SUBSCRIPTION-SHELVED: see #159
+    // if (await isOverFreeLeagueLimit(email)) {
+    //     logger.error('LeagueOps.Service.ts: createJoinRequest() - user is over the free-tier league limit', {email});
+    //     throw new Error('FREE_TIER_LEAGUE_LIMIT');
+    // }
 
     const existingPending = await prisma.leagueJoinRequest.findFirst({
         where: { leagueName: league.leagueName, requester: email, status: JoinRequestStatus.PENDING },
@@ -423,7 +426,8 @@ export const createJoinRequest = async (rawEmail: string, teamName: string, quee
 // Doc: both add the user / create duplicate rosters (TOCTOU fix). The notification is sent after the
 // Doc: transaction commits so a notification failure never rolls back a successful approval.
 // Doc: Args: requestId (number), requestingEmail (string) - must be the league's owner
-// Doc: Throws: 'REQUEST_NOT_FOUND' | 'LEAGUE_NOT_FOUND' | 'NOT_OWNER' | 'REQUEST_NOT_PENDING' | 'FREE_TIER_LEAGUE_LIMIT' | 'LEAGUE_FULL'
+// Doc: Throws: 'REQUEST_NOT_FOUND' | 'LEAGUE_NOT_FOUND' | 'NOT_OWNER' | 'REQUEST_NOT_PENDING' | 'LEAGUE_FULL'
+// Doc: SUBSCRIPTION-SHELVED: see #159. The free-tier check and its 'FREE_TIER_LEAGUE_LIMIT' throw are commented out below.
 // Doc: Returns: Promise<{request: LeagueJoinRequest, roster: Roster}>
 export const approveJoinRequest = async (requestId: number, rawRequestingEmail: string) => {
     const requestingEmail = normalizeEmail(rawRequestingEmail);
@@ -451,13 +455,14 @@ export const approveJoinRequest = async (requestId: number, rawRequestingEmail: 
         throw new Error('REQUEST_NOT_PENDING');
     }
 
-    // Doc: Soft pre-check — isOverFreeLeagueLimit doesn't accept a transaction client, and this is a
-    // Doc: best-effort validation (not the source of truth against concurrent approvals; the atomic
-    // Doc: status claim inside the transaction below is).
-    if (await isOverFreeLeagueLimit(request.requester)) {
-        logger.error('LeagueOps.Service.ts: approveJoinRequest() - requester is over the free-tier league limit', {requester: request.requester});
-        throw new Error('FREE_TIER_LEAGUE_LIMIT');
-    }
+    // SUBSCRIPTION-SHELVED: see #159
+    // // Doc: Soft pre-check — isOverFreeLeagueLimit doesn't accept a transaction client, and this is a
+    // // Doc: best-effort validation (not the source of truth against concurrent approvals; the atomic
+    // // Doc: status claim inside the transaction below is).
+    // if (await isOverFreeLeagueLimit(request.requester)) {
+    //     logger.error('LeagueOps.Service.ts: approveJoinRequest() - requester is over the free-tier league limit', {requester: request.requester});
+    //     throw new Error('FREE_TIER_LEAGUE_LIMIT');
+    // }
 
     const { updatedRequest, roster } = await prisma.$transaction(async (tx) => {
         // Doc: Atomically claim the request — only succeeds if it's still PENDING, closing the race
