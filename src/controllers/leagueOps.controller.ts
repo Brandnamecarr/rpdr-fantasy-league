@@ -11,6 +11,7 @@ import {
     WeeklyUpdateBody, WeeklySurveyBody, AddUserToLeagueBody, RemoveUserFromLeagueBody,
     GetRostersByLeagueBody, OpenFanSurveyBody, SubmitFanSurveyBody, ComputeFanSurveyBody,
     SubmitSeasonFinaleBody, IncreaseLeagueSizeBody, RequestToJoinLeagueBody, JoinRequestIdBody,
+    AssignQueensBody,
 } from '../types/api-types';
 import { CaughtError } from '../types/domain-types';
 
@@ -86,10 +87,10 @@ export const addUserToLeague = async (req: Request<unknown, unknown, AddUserToLe
         //     return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
         // }
 
-        // Enforce bracket selection constraints when the season uses brackets
-        const bracketError = await leagueOpsService.validateBracketSelection(league.franchise, league.season, queens);
+        // Enforce the league's queen rules: bracket rules for OPEN, no queens for MANUAL
+        const bracketError = await leagueOpsService.validateRegistrationQueens(league, queens);
         if (bracketError) {
-            logger.error('LeagueOps.Controller.ts: addUserToLeague() - bracket validation failed', {bracketError});
+            logger.error('LeagueOps.Controller.ts: addUserToLeague() - queen validation failed', {bracketError});
             return res.status(400).json({ Error: bracketError });
         }
 
@@ -132,6 +133,41 @@ export const removeUserFromLeague = async (req: AuthRequest<RemoveUserFromLeague
         if (code === 'NOT_A_MEMBER') return res.status(404).json({Error: `${email} is not a member of ${leagueName}`});
         logger.error('LeagueOps.Controller.ts: removeUserFromLeague() - unexpected error', {email, leagueName, error});
         return res.status(500).json({Error: 'Unable to remove user from league'});
+    }
+};
+
+// Doc: Replaces a member's queens in a Manual league. Only the league owner may call it; the caller comes from the JWT.
+// Doc: Body: {leagueName, username, queens} — queens is the full new list of distinct names ([] clears the roster)
+// Doc: Route: PUT /leagueOps/assignQueens
+// Doc: Returns: 200 updated Roster; 400 bad body, OPEN league or unknown queen; 403 not the owner; 404 league or roster not found; 409 a queen is on another team
+export const assignQueens = async (req: AuthRequest<AssignQueensBody>, res: Response) => {
+    const { leagueName, username, queens } = (req.body ?? {}) as Partial<AssignQueensBody>;
+    const requestingEmail = req.user!.email;
+    logger.info('LeagueOps.Controller.ts: assignQueens() - request received', {leagueName, username, requestingEmail});
+
+    const validBody = typeof leagueName === 'string' && leagueName.trim() !== ''
+        && typeof username === 'string' && username.trim() !== ''
+        && Array.isArray(queens)
+        && queens.every(q => typeof q === 'string' && q.trim() !== '')
+        && new Set(queens).size === queens.length;
+    if (!validBody) {
+        return res.status(400).json({ Error: 'leagueName, username and queens (a list of distinct queen names) are required' });
+    }
+
+    try {
+        const roster = await leagueOpsService.assignQueens(requestingEmail, leagueName, username, queens);
+        logger.info('LeagueOps.Controller.ts: assignQueens() - completed successfully', {leagueName, username, queenCount: queens.length});
+        return res.status(200).json(roster);
+    } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'LEAGUE_NOT_FOUND') return res.status(404).json({ Error: 'League not found' });
+        if (code === 'NOT_OWNER') return res.status(403).json({ Error: 'Only the league owner can assign queens' });
+        if (code === 'NOT_MANUAL_LEAGUE') return res.status(400).json({ Error: 'Queens can only be assigned in a Manual league' });
+        if (code === 'UNKNOWN_QUEEN') return res.status(400).json({ Error: "Every queen must be from this league's franchise and season" });
+        if (code === 'ROSTER_NOT_FOUND') return res.status(404).json({ Error: `${username} has no team in ${leagueName}` });
+        if (code === 'QUEEN_TAKEN') return res.status(409).json({ Error: 'A queen in this list is already on another team in this league' });
+        logger.error('LeagueOps.Controller.ts: assignQueens() - unexpected error', {leagueName, username, error});
+        return res.status(500).json({ Error: 'Unable to assign queens' });
     }
 };
 
@@ -440,9 +476,10 @@ export const requestToJoinLeague = async (req: AuthRequest<RequestToJoinLeagueBo
             return res.status(404).json({ Error: 'League not found in database' });
         }
 
-        const bracketError = await leagueOpsService.validateBracketSelection(league.franchise, league.season, queens);
+        // Enforce the league's queen rules: bracket rules for OPEN, no queens for MANUAL
+        const bracketError = await leagueOpsService.validateRegistrationQueens(league, queens);
         if (bracketError) {
-            logger.error('LeagueOps.Controller.ts: requestToJoinLeague() - bracket validation failed', { bracketError });
+            logger.error('LeagueOps.Controller.ts: requestToJoinLeague() - queen validation failed', { bracketError });
             return res.status(400).json({ Error: bracketError });
         }
 

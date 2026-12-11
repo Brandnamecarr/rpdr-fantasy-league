@@ -2,7 +2,7 @@
 // Doc: Extends base Express Request types with specific body structures for different endpoints.
 // Doc: Internal (non-HTTP) types live in ./domain-types instead.
 import {Request} from 'express';
-import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, Membership, LeagueJoinRequest, WorkflowExecutionResults } from "@prisma/client";
+import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode } from "@prisma/client";
 import { UserTokenPayload, LogEntry } from './domain-types';
 
 export interface LoginRequest extends Request {
@@ -32,7 +32,8 @@ export interface QueenInput {
 }
 
 // Doc: Input structure for creating new league records
-// Doc: Properties: leagueName (string), owner (string), users (string[]), maxPlayers (number), maxQueensPerTeam (number), franchise (string), season (number), teamName (string), queens (string[])
+// Doc: Properties: leagueName (string), owner (string), users (string[]), maxPlayers (number), maxQueensPerTeam (number), franchise (string), season (number), teamName (string), queens (string[], optional)
+// Doc: queenSelectionMode (optional, 'OPEN' | 'MANUAL', default OPEN; locked after creation). A MANUAL create must leave queens absent or [], and the owner's roster starts with queens: [].
 export interface CreateLeagueInput {
     leagueName: string;
     owner: string;
@@ -42,7 +43,8 @@ export interface CreateLeagueInput {
     franchise: string;
     season: number;
     teamName: string;
-    queens: string[];
+    queens?: string[];
+    queenSelectionMode?: QueenSelectionMode;
 }
 
 // Doc: Result shape returned by getLogEntries — one page of entries plus the total match count.
@@ -96,6 +98,14 @@ export interface RemoveUserFromLeagueBody {
     leagueName: string;
     franchise: string;
     season: number;
+}
+
+// Doc: Request body for PUT /leagueOps/assignQueens. The caller (who must be the league owner)
+// Doc: comes from the JWT, never from this body. username is the member whose queens are replaced.
+export interface AssignQueensBody {
+    leagueName: string;
+    username: string;
+    queens: string[];
 }
 
 // Doc: Request body for POST /leagueOps/rosters/league (getAllRostersByLeague).
@@ -265,6 +275,7 @@ export interface AvailableLeague {
     season: number;
     maxPlayers: number;
     maxQueensPerTeam: number;
+    queenSelectionMode: QueenSelectionMode;
     playerCount: number;
     spotsLeft: number;
     ownerDisplayName: string | null;

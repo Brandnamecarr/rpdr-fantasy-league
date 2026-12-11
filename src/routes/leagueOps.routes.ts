@@ -21,10 +21,12 @@ router.get("/getTalliedFanSurveyResults", leagueOpsController.getTalliedFanSurve
 router.post("/weeklyUpdate", requireAdmin, leagueOpsController.weeklyUpdate);
 // Doc: POST /leagueOps/weeklySurvey - Processes weekly survey results (body: {toots, boots, iconicQueens, cringeQueens, queenOfTheWeek})
 router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
-// Doc: POST /leagueOps/addUserToLeague - Adds a user to an existing league (body: {username, teamName, leagueName, queens, franchise, season})
+// Doc: POST /leagueOps/addUserToLeague - Adds a user to an existing league (body: {username, teamName, leagueName, queens, franchise, season}); queens must be absent or [] for a Manual league
 router.post('/addUserToLeague', leagueOpsController.addUserToLeague);
 // Doc: POST /leagueOps/removeUserFromLeague - League owner only: removes a member and deletes their roster (body: {email, leagueName, franchise, season})
 router.post('/removeUserFromLeague', leagueOpsController.removeUserFromLeague);
+// Doc: PUT /leagueOps/assignQueens - League owner only, Manual leagues: replaces a member's queens and keeps their points (body: {leagueName, username, queens})
+router.put('/assignQueens', leagueOpsController.assignQueens);
 // Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {email, token, leagueName})
 router.post("/getAllLeagueRosters", leagueOpsController.getAllRostersByLeague);
 // Doc: POST /leagueOps/increaseLeagueSize - Increases the maxPlayers cap for a league (body: {leagueName, franchise, season, newMaxPlayers})
@@ -44,7 +46,7 @@ router.post("/computeFanSurvey", requireAdmin, leagueOpsController.computeFanSur
 // Doc: POST /leagueOps/submitSeasonFinale - Store one season finale survey response per user per season
 router.post("/submitSeasonFinale", leagueOpsController.submitSeasonFinale);
 
-// Doc: POST /leagueOps/requestToJoinLeague - Creates a PENDING request to join a league and notifies the owner (body: {leagueName, franchise, season, teamName, queens})
+// Doc: POST /leagueOps/requestToJoinLeague - Creates a PENDING request to join a league and notifies the owner (body: {leagueName, franchise, season, teamName, queens}); queens must be absent or [] for a Manual league
 router.post("/requestToJoinLeague", leagueOpsController.requestToJoinLeague);
 // Doc: POST /leagueOps/approveJoinRequest - Approves a pending join request; owner-only (body: {requestId})
 router.post("/approveJoinRequest", leagueOpsController.approveJoinRequest);

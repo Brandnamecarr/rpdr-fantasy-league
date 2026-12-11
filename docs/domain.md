@@ -10,7 +10,7 @@
 | **Season** | A season number within a franchise. `(franchise, season)` identifies a season everywhere. | `ActiveSeasons` |
 | **Season status** | `UPCOMING`: announced, the cast may be known, and leagues can form. `ACTIVE`: airing, so scoring and surveys run. `INACTIVE`: over and archived. | `ActiveSeasons.activityStatus` |
 | **Queen** | A contestant in one franchise+season. Status: `ACTIVE`, `ELIMINATED`, `WINNER`, `RUNNER_UP`, `MS_CONGENIALITY`, `UNKNOWN_OR_ERROR`. | `Queen` |
-| **League** | A group of users playing one franchise+season. It has an owner, a member list, a `maxPlayers` cap, and `maxQueensPerTeam` (default 3). | `League` |
+| **League** | A group of users playing one franchise+season. It has an owner, a member list, a `maxPlayers` cap, `maxQueensPerTeam` (default 3), and a queen selection mode (`OPEN` or `MANUAL`, locked at creation). | `League` |
 | **Roster** / **team** | One user's team in one league: a `teamName`, the queens they picked, `currentPoints`, and `pointUpdates` (an array holding the points earned at each scoring event). | `Roster` |
 | **Bracket** | Some seasons (e.g. All Stars 11) split the cast into groups `A`/`B`/`C` that compete in different episodes. When a season uses brackets, scoring and look-scraping are filtered to one bracket. | `Bracket`, `ActiveSeasons.isUsingBrackets` |
 | **Episode result** | The official outcome of an episode, entered by an admin: maxi winner(s), top queens, eliminated queens, lip-sync winner, and whether it was Snatch Game. | `EpisodeResult` |
@@ -20,6 +20,15 @@
 | **Join request** | A request to join a league that the owner approves or denies, as an alternative to joining instantly. | `LeagueJoinRequest` |
 | **Membership** | A paid tier, **shelved** (#159). Stripe isn't integrated, the `/subscription` routes aren't mounted, and the 1-league free-tier cap is lifted, so any user may own or join any number of leagues. | `Membership`, `subscription.service.ts` (unreferenced) |
 | **Workflow** | An admin-run job with an ordered list of steps (backup, scrape looks, send email…). | `src/workflows/` |
+
+## Queen selection
+
+- **OPEN** (default): members pick their own queens when they register, and the bracket rules apply.
+- **MANUAL**: members register with no queens. The owner assigns every member's queens, including their own, with `PUT /leagueOps/assignQueens`.
+  - A queen can be on only one team in a Manual league.
+  - The owner can edit an assignment at any time. Points a team already earned are kept.
+  - `maxQueensPerTeam` and the bracket rules don't apply to assignments.
+  - A roster with no queens scores 0 each week.
 
 ## Scoring
 

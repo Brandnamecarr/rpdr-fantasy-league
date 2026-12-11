@@ -27,7 +27,7 @@ const OWNER = 'OWNER@X.COM';
 const MEMBER = 'MEMBER@X.COM';
 const league: League = {
     id: 1, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: OWNER, users: [OWNER, MEMBER],
-    maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3,
+    maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, queenSelectionMode: 'OPEN',
 };
 
 const mockRes = () => {

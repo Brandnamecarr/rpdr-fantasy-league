@@ -4,6 +4,8 @@ import logger from "../util/logger/LoggerImpl";
 // SUBSCRIPTION-SHELVED: see #159
 // import { isOverFreeLeagueLimit } from "../services/subscription.service";
 import { AuthRequest, CreateLeagueInput } from "../types/api-types";
+import { QueenSelectionMode } from "@prisma/client";
+import { isQueensAbsentOrEmpty } from "../services/leagueOps.service";
 
 // Doc: Retrieves a specific league record by league name, franchise, and season.
 // Doc: Args: req (Request) - Express request object with body containing {leagueName: string, franchise: string, season: number}, res (Response) - Express response object
@@ -64,16 +66,25 @@ export const getLeaguesByUser = async (req: Request, res: Response) => {
 };
 
 // Doc: Creates a new league with the specified settings and adds the owner to the users array.
-// Doc: Args: req (Request<unknown, unknown, CreateLeagueInput>) - Express request object with body containing {leagueName: string, owner: string, users: string[], maxPlayers: number, maxQueensPerTeam: number, teamName: string, franchise: string, season: number, queens: string[]}, res (Response) - Express response object
+// Doc: Args: req (Request<unknown, unknown, CreateLeagueInput>) - Express request object with body containing {leagueName: string, owner: string, users: string[], maxPlayers: number, maxQueensPerTeam: number, teamName: string, franchise: string, season: number, queens: string[], queenSelectionMode?: 'OPEN' | 'MANUAL'}, res (Response) - Express response object
+// Doc: Returns: 400 when queenSelectionMode is invalid, or when a MANUAL create sends queens
 // Doc: Route: Likely POST /leagues
 export const createLeague = async (req: Request<unknown, unknown, CreateLeagueInput>, res: Response) => {
-    const {leagueName, owner, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens} = req.body;
+    const {leagueName, owner, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens, queenSelectionMode} = req.body;
+
+    const mode = queenSelectionMode ?? QueenSelectionMode.OPEN;
+    if (!(Object.values(QueenSelectionMode) as unknown[]).includes(mode)) {
+        return res.status(400).json({ Error: "queenSelectionMode must be 'OPEN' or 'MANUAL'" });
+    }
+    if (mode === QueenSelectionMode.MANUAL && !isQueensAbsentOrEmpty(queens)) {
+        return res.status(400).json({ Error: 'In a Manual league the owner assigns queens, so leave queens empty' });
+    }
 
     if(!users.includes(owner)) {
         users.push(owner);
     }
 
-    logger.debug('League.Controller.ts: payload in createLeague(): ', {leaguename: leagueName, owner, users, maxPlayers, maxQueensPerTeam, franchise, season});
+    logger.debug('League.Controller.ts: payload in createLeague(): ', {leaguename: leagueName, owner, users, maxPlayers, maxQueensPerTeam, franchise, season, queenSelectionMode: mode});
     try {
         // SUBSCRIPTION-SHELVED: see #159
         // // Doc: League ownership counts toward the same 1-league free-tier cap as membership.
@@ -83,7 +94,7 @@ export const createLeague = async (req: Request<unknown, unknown, CreateLeagueIn
         //     return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
         // }
 
-        const league = await leagueService.createLeague(leagueName, owner, users, maxPlayers, maxQueensPerTeam, franchise, season, teamName, queens);
+        const league = await leagueService.createLeague(leagueName, owner, users, maxPlayers, maxQueensPerTeam, franchise, season, teamName, mode === QueenSelectionMode.MANUAL ? [] : (queens as string[]), mode);
         logger.debug('League.Controller.ts: creating league with status 201');
         logger.debug('Created league: ', {league: league});
         res.status(201).json(league);

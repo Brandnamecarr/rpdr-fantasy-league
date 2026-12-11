@@ -20,7 +20,7 @@ router.get("/getAvailableLeagues", leagueController.getAvailableLeagues);
 
 // Doc: POST /league/getLeague - Retrieves a specific league (body: {leagueName, franchise, season})
 router.post("/getLeague", leagueController.getLeague);
-// Doc: POST /league/createLeague - Creates a new league (body: {leagueName, owner, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens})
+// Doc: POST /league/createLeague - Creates a new league (body: {leagueName, owner, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens, queenSelectionMode? ('OPEN' | 'MANUAL', default OPEN, locked after creation)})
 router.post("/createLeague", leagueController.createLeague);
 
 
