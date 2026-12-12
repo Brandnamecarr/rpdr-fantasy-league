@@ -7,7 +7,8 @@ import * as leagueService from '../services/league.service';
 import * as logService from '../services/log.service';
 import * as workflowService from '../services/workflow.service';
 import * as adminService from '../services/admin.service';
-import { generateToken, ADMIN_EMAILS } from '../util/credentials/TokenManager';
+import { generateToken, ADMIN_EMAILS, generateAdminSessionToken, isValidAdminKey } from '../util/credentials/TokenManager';
+import { ADMIN_SESSION_COOKIE, ADMIN_SESSION_MAX_AGE_MS, authCookieOptions } from '../util/credentials/authCookies';
 import { normalizeEmail } from '../util/email/normalizeEmail';
 import { RestoreDatabaseBody, RestoreFromBackupBody } from '../types/api-types';
 
@@ -78,6 +79,26 @@ export const getAdminJwt = async (_req: Request, res: Response) => {
         logger.error('Admin.Controller.ts: getAdminJwt() - failed', { error });
         return res.status(500).json({ Error: 'Failed to mint admin JWT' });
     }
+};
+
+// Doc: Exchanges the admin key for a short-lived admin session cookie (#27), so the web admin panel
+// Doc: never keeps the key. Body: { key: string }. Returns 200 { expiresAt } or 401 on a wrong key.
+// Doc: Route: POST /admin/session (public; the key in the body is the credential)
+export const startAdminSession = (req: Request, res: Response) => {
+    const key = (req.body ?? {}).key;
+    if (!isValidAdminKey(key)) {
+        logger.error('Admin.Controller.ts: startAdminSession() - invalid admin key', { ip: req.ip });
+        return res.status(401).json({ Error: 'Invalid admin key' });
+    }
+    res.cookie(ADMIN_SESSION_COOKIE, generateAdminSessionToken(), authCookieOptions(ADMIN_SESSION_MAX_AGE_MS));
+    logger.info('Admin.Controller.ts: startAdminSession() - admin session started', { ip: req.ip });
+    return res.status(200).json({ expiresAt: Date.now() + ADMIN_SESSION_MAX_AGE_MS });
+};
+
+// Doc: Clears the admin session cookie. Route: POST /admin/endSession (public; it only clears the caller's cookie)
+export const endAdminSession = (_req: Request, res: Response) => {
+    res.clearCookie(ADMIN_SESSION_COOKIE, authCookieOptions());
+    return res.status(200).json({ status: 'Admin session ended' });
 };
 
 // Doc: Deletes a league and cleans up any rosters associated with it. There is no user-facing

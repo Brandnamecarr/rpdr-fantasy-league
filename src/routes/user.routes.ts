@@ -6,16 +6,18 @@ import * as userController from "../controllers/user.controller";
 
 const router = Router();
 
-// Doc: POST /users/auth - Authenticates a user and returns JWT token (body: {email, password}) - Public route
+// Doc: POST /users/auth - Authenticates a user (body: {email, password}). Sets the rpdr_session httpOnly cookie; returns the JWT in the body only when the X-RPDR-Client header is absent (iOS, scripts) - Public route
 router.post("/auth", userController.authenticateUser);
-// Doc: POST /users/create - Creates a new user account and returns JWT token (body: {email, password}) - Public route
+// Doc: POST /users/create - Creates a new user account (body: {email, password}). Sets the cookie and returns the token like /auth - Public route
 router.post("/create", userController.createUser);
+// Doc: POST /users/logout - Clears the httpOnly session cookie - Public route
+router.post("/logout", userController.logout);
 
 // Doc: GET /users/getAll - Retrieves all users (protected route)
 router.get("/getAll", protect, requireAdmin, userController.getUsers);
-// Doc: POST /users/updatePassword - Updates a user's password (body: {email, oldPassword, newPassword}) - Protected route
+// Doc: POST /users/updatePassword - Updates the caller's password (body: {oldPassword, newPassword}; any email is ignored) - Protected route
 router.post("/updatePassword", protect, userController.updatePassword);
-// Doc: GET /users/getUserRecord?email=user@example.com - Retrieves a user's complete record with leagues and rosters (protected route)
+// Doc: GET /users/getUserRecord - Retrieves the caller's complete record with leagues and rosters (protected route; any email query is ignored)
 router.get('/getUserRecord', protect, userController.getUserRecord);
 // Doc: GET /users/getAllEmails - Retrieves all user email addresses (protected route)
 router.get('/getAllEmails', protect, requireAdmin, userController.getAllEmails);

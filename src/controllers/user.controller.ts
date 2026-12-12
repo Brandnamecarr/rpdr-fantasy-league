@@ -7,6 +7,14 @@ import * as notificationService from '../services/notification.service';
 import logger from "../util/logger/LoggerImpl";
 import { UserTokenPayload, CaughtError } from "../types/domain-types";
 import { AuthRequest, UpdateDisplayNameBody } from "../types/api-types";
+import { SESSION_COOKIE, SESSION_MAX_AGE_MS, authCookieOptions, hasClientHeader } from '../util/credentials/authCookies';
+
+// Doc: Sets the httpOnly session cookie for a browser login (#27). The web client sends X-RPDR-Client and
+// Doc: gets no token in the body, so no script on the page ever sees it. Other clients (iOS) keep the token.
+const issueSession = (req: Request, res: Response, token: string): { token?: string } => {
+    res.cookie(SESSION_COOKIE, token, authCookieOptions(SESSION_MAX_AGE_MS));
+    return hasClientHeader(req) ? {} : { token };
+};
 
 // Doc: Retrieves all user records from the database.
 // Doc: Args: req (Request) - Express request object, res (Response) - Express response object
@@ -61,8 +69,8 @@ export const createUser = async (req: Request, res: Response) => {
         const token = tokenManager.generateToken(userTokenPayload);
         return res.status(201).json({
             user: user,
-            token: token
-        }); 
+            ...issueSession(req, res, token),
+        });
     } catch(error) {
         if ((error as CaughtError)?.code === 'P2002') {
             logger.error('User.Controller.ts: createUser() - duplicate email', {email});
@@ -73,15 +81,10 @@ export const createUser = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Retrieves a specific user's record by email address.
-// Doc: Args: req (Request) - Express request object with query parameter email (string), res (Response) - Express response object
-// Doc: Route: Likely GET /users/record?email=user@example.com
-export const getUserRecord = async (req: Request, res: Response) => {
-    const email = req.query.email as string | undefined;
-    if(!email) {
-        logger.error('User.Controller.ts -> missing or invalid query param: email... ', {email: email});
-        return res.status(404).json({Message: "Missing required 'email' field"});
-    }
+// Doc: Retrieves the caller's record (from the JWT) with leagues and rosters. An `email` query param is ignored (#105).
+// Doc: Route: GET /users/getUserRecord
+export const getUserRecord = async (req: AuthRequest, res: Response) => {
+    const email = req.user!.email;
     logger.debug('User.Controller.ts: Loading user record for: ', {email:email});
     try {
         const userRecord = await userService.getUserRecord(email);
@@ -137,7 +140,7 @@ export const authenticateUser = async (req: Request, res: Response) => {
             status: "Login Successful",
             email: email,
             displayName: userRecord.displayName,
-            token: token
+            ...issueSession(req, res, token),
         });
     } catch(error) {
         logger.error('User.Controller: authenticateUser() - Unexpected error during authentication', {email, error: error, clientIP});
@@ -211,11 +214,12 @@ export const setAdmin = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Updates a user's password after verifying the old password, creates a notification.
-// Doc: Args: req (Request) - Express request object with body containing {email: string, oldPassword: string, newPassword: string}, res (Response) - Express response object
-// Doc: Route: Likely PUT /users/password or PATCH /users/password
-export const updatePassword = async (req: Request, res: Response) => {
-    const {email, oldPassword, newPassword} = req.body;
+// Doc: Updates the caller's password (from the JWT) after verifying the old password, creates a notification.
+// Doc: Body: {oldPassword, newPassword}. An `email` field is ignored (#105).
+// Doc: Route: POST /users/updatePassword
+export const updatePassword = async (req: AuthRequest<{ oldPassword: string; newPassword: string }>, res: Response) => {
+    const {oldPassword, newPassword} = req.body;
+    const email = req.user!.email;
 
     logger.info('User.Controller.ts: updatePassword() - request received', {email});
     const userRecord = await userService.getUserByName(email);
@@ -248,4 +252,11 @@ export const updatePassword = async (req: Request, res: Response) => {
         logger.error('User.Controller.ts: updatePassword() - unexpected error', {email, error});
         return res.status(500).json({Error: `Error updating password for ${email}`});
     }
+};
+
+// Doc: Ends a browser session by clearing the httpOnly session cookie. Public: it only clears the caller's own cookie.
+// Doc: Route: POST /users/logout
+export const logout = (_req: Request, res: Response) => {
+    res.clearCookie(SESSION_COOKIE, authCookieOptions());
+    return res.status(200).json({ status: 'Logged out' });
 };

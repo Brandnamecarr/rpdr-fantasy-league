@@ -243,30 +243,50 @@ export const weeklySurvey = async (franchise: string, season: number, toots: str
 export const isQueensAbsentOrEmpty = (queens: unknown): boolean =>
     queens === undefined || (Array.isArray(queens) && queens.length === 0);
 
-// Returns null if selection is valid, or an error message string if a bracket constraint is violated.
-export const validateBracketSelection = async (franchise: string, season: number, queens: string[]): Promise<string | null> => {
+// Doc: Checks an OPEN-mode queen pick against the league's maxQueensPerTeam, which is the exact number to pick (#56).
+// Doc: Regular season: exactly queensPerTeam distinct queens. Bracket season: exactly queensPerTeam from every bracket,
+// Doc: and no queen outside the brackets (so the total is queensPerTeam × bracket count).
+// Doc: Returns: Promise<string | null> - an error message, or null when the pick is valid
+export const validateQueenSelection = async (franchise: string, season: number, queensPerTeam: number, queens: unknown): Promise<string | null> => {
+    if (!Array.isArray(queens) || !queens.every(q => typeof q === 'string' && q.trim() !== '')) {
+        return 'queens must be a list of queen names';
+    }
+    if (new Set(queens).size !== queens.length) {
+        return 'Each queen can only be picked once';
+    }
+
     const activeSeason = await prisma.activeSeasons.findFirst({ where: { franchise, season } });
-    if (!activeSeason?.isUsingBrackets) return null;
+    if (!activeSeason?.isUsingBrackets) {
+        if (queens.length !== queensPerTeam) {
+            return `Must select exactly ${queensPerTeam} queens (selected ${queens.length})`;
+        }
+        return null;
+    }
 
     const brackets = await prisma.bracket.findMany({ where: { franchise, season }, orderBy: { bracketName: 'asc' } });
     for (const bracket of brackets) {
         const count = queens.filter(q => bracket.queens.includes(q)).length;
-        if (count !== 2) {
-            return `Must select exactly 2 queens from Bracket ${bracket.bracketName} (selected ${count})`;
+        if (count !== queensPerTeam) {
+            return `Must select exactly ${queensPerTeam} queens from Bracket ${bracket.bracketName} (selected ${count})`;
         }
+    }
+    if (queens.length !== queensPerTeam * brackets.length) {
+        return 'Every queen must come from one of the brackets';
     }
     return null;
 };
 
-// Doc: Validates the queens sent with a registration (direct join or join request) for this league's mode.
-// Doc: MANUAL: the owner assigns queens, so anything other than absent or [] is an error; bracket and count rules are skipped.
-// Doc: OPEN: delegates to validateBracketSelection, unchanged.
+// Doc: Validates the queens sent with a registration (create, direct join, join request or approval) for this league's mode.
+// Doc: MANUAL: the owner assigns queens, so anything other than absent or [] is an error; count rules are skipped.
+// Doc: OPEN: delegates to validateQueenSelection with the league's maxQueensPerTeam.
 // Doc: Returns: Promise<string | null> - an error message, or null when the queens are valid
-export const validateRegistrationQueens = async (league: League, queens: unknown): Promise<string | null> => {
+export const validateRegistrationQueens = async (
+    league: Pick<League, 'franchise' | 'season' | 'maxQueensPerTeam' | 'queenSelectionMode'>, queens: unknown
+): Promise<string | null> => {
     if (league.queenSelectionMode === QueenSelectionMode.MANUAL) {
         return isQueensAbsentOrEmpty(queens) ? null : "This league's owner assigns queens, so registration must not include any";
     }
-    return validateBracketSelection(league.franchise, league.season, queens as string[]);
+    return validateQueenSelection(league.franchise, league.season, league.maxQueensPerTeam, queens);
 };
 
 // Doc: Adds a user to a league and creates their roster if there's space and they're not already a member.
@@ -534,6 +554,16 @@ export const approveJoinRequest = async (requestId: number, rawRequestingEmail: 
     if (request.status !== JoinRequestStatus.PENDING) {
         logger.error('LeagueOps.Service.ts: approveJoinRequest() - request is not pending', {requestId, status: request.status});
         throw new Error('REQUEST_NOT_PENDING');
+    }
+
+    // Doc: Re-check an OPEN league's stored pick: requests made before #56 may not match the exact queen count.
+    // Doc: MANUAL leagues are skipped: their roster starts empty whatever the request stored.
+    const queenError = league.queenSelectionMode === QueenSelectionMode.OPEN
+        ? await validateRegistrationQueens(league, request.queens)
+        : null;
+    if (queenError) {
+        logger.error('LeagueOps.Service.ts: approveJoinRequest() - stored queens fail the league rules', {requestId, queenError});
+        throw new Error('INVALID_QUEENS');
     }
 
     // SUBSCRIPTION-SHELVED: see #159

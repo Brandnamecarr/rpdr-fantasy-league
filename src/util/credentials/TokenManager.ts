@@ -7,6 +7,11 @@ import { UserTokenPayload } from '../../types/domain-types';
 import { AuthRequest } from '../../types/api-types';
 import prisma from '../../db/prisma.client';
 import { normalizeEmail } from '../email/normalizeEmail';
+import { timingSafeEqual } from 'crypto';
+import {
+    ADMIN_SESSION_COOKIE, ADMIN_SESSION_MAX_AGE_MS, AS_ADMIN_HEADER, SESSION_COOKIE,
+    hasClientHeader, readCookie,
+} from './authCookies';
 
 const ADMIN_API_KEY = process.env.ADMIN_API_KEY ?? null;
 
@@ -51,8 +56,36 @@ export const verifyToken = (token: string) => {
     }
 };
 
-// Doc: Express middleware that protects admin routes using a static API key from the ADMIN_API_KEY env var.
-// Doc: Usage: Authorization: Bearer <ADMIN_API_KEY>  (never expires — rotate by changing the env var)
+// Doc: Admin sessions are signed with a separate secret so a user JWT can never pass as one, or the reverse.
+const ADMIN_SESSION_SECRET = `${SECRET_KEY}:admin-session`;
+
+// Doc: Constant-time check of a submitted admin key against ADMIN_API_KEY.
+export const isValidAdminKey = (key: unknown): boolean => {
+    if (!ADMIN_API_KEY || typeof key !== 'string') return false;
+    const given = Buffer.from(key);
+    const expected = Buffer.from(ADMIN_API_KEY);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+};
+
+// Doc: Signs a short-lived admin session token for the rpdr_admin_session cookie (#27).
+export const generateAdminSessionToken = (): string =>
+    jwt.sign({ adminSession: true }, ADMIN_SESSION_SECRET, { expiresIn: Math.floor(ADMIN_SESSION_MAX_AGE_MS / 1000) });
+
+// Doc: True when the request carries a valid admin session cookie and the web client's CSRF header.
+export const hasValidAdminSession = (req: Request): boolean => {
+    const token = readCookie(req, ADMIN_SESSION_COOKIE);
+    if (!token || !hasClientHeader(req)) return false;
+    try {
+        jwt.verify(token, ADMIN_SESSION_SECRET);
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+// Doc: Express middleware that protects admin routes. Passes with either:
+// Doc: - Authorization: Bearer <ADMIN_API_KEY> (scripts; never expires, rotate by changing the env var), or
+// Doc: - a valid rpdr_admin_session cookie plus the X-RPDR-Client header (the web admin panel, see POST /admin/session).
 export const protectAdmin = (req: Request, res: Response, next: NextFunction) => {
     if (!ADMIN_API_KEY) {
         logger.error('TokenManager.protectAdmin() -> ADMIN_API_KEY env var is not set');
@@ -62,26 +95,61 @@ export const protectAdmin = (req: Request, res: Response, next: NextFunction) =>
     const authHeader = req.headers.authorization;
     const token = authHeader?.split(' ')[1] ?? undefined;
 
-    if (!token) {
-        logger.error('TokenManager.protectAdmin() -> No token present');
-        return res.status(401).json({ Error: 'Not authorized or no token present' });
+    if (token) {
+        if (!isValidAdminKey(token)) {
+            logger.error('TokenManager.protectAdmin() -> Invalid admin key');
+            return res.status(401).json({ Error: 'Invalid admin key' });
+        }
+        logger.debug('TokenManager.protectAdmin() -> admin key verified');
+        return next();
     }
 
-    if (token !== ADMIN_API_KEY) {
-        logger.error('TokenManager.protectAdmin() -> Invalid admin key');
-        return res.status(401).json({ Error: 'Invalid admin key' });
+    if (hasValidAdminSession(req)) {
+        logger.debug('TokenManager.protectAdmin() -> admin session verified');
+        return next();
     }
 
-    logger.debug('TokenManager.protectAdmin() -> admin key verified');
-    next();
+    logger.error('TokenManager.protectAdmin() -> No valid admin key or session', {method: req.method, path: req.originalUrl, ip: req.ip});
+    return res.status(401).json({ Error: 'Not authorized or no token present' });
 };
 
-// Doc: Express middleware that protects routes by verifying JWT token from Authorization header.
-// Doc: Args: req (AuthRequest) - Express request with user property, res (Response) - Express response, next (NextFunction) - Next middleware function
-// Doc: Returns: void - Calls next() on success or returns 401/500 error response
-export const protect = (req: AuthRequest, res: Response, next: NextFunction) => {
+// Doc: Express middleware that protects routes with the caller's JWT. It reads, in order:
+// Doc: 1. Authorization: Bearer <jwt> (iOS app, scripts).
+// Doc: 2. With the X-RPDR-As-Admin header: a valid admin session cookie, acting as the first ADMIN_EMAIL account.
+// Doc: 3. The rpdr_session cookie. Cookie auth also requires the X-RPDR-Client header (CSRF guard, see authCookies.ts).
+// Doc: Returns: void - Calls next() on success or returns 401/403/500 error response
+export const protect = async (req: AuthRequest, res: Response, next: NextFunction) => {
     const authHeader = req.headers.authorization;
-    const token = authHeader?.split(' ')[1] || undefined; // Bearer <token>
+    let token = authHeader?.split(' ')[1] || undefined; // Bearer <token>
+
+    if (!token && req.headers[AS_ADMIN_HEADER]) {
+        if (!hasValidAdminSession(req)) {
+            logger.error('TokenManager.protect() -> as-admin request without a valid admin session', {method: req.method, path: req.originalUrl, ip: req.ip});
+            return res.status(401).json({Error: 'Admin session expired or missing'});
+        }
+        try {
+            const admin = await prisma.user.findFirst({ where: { email: { in: ADMIN_EMAILS } }, select: { id: true, email: true } });
+            if (!admin) {
+                return res.status(404).json({ Error: 'No admin account found — create a user with an email listed in ADMIN_EMAIL' });
+            }
+            req.user = { id: admin.id, email: normalizeEmail(admin.email) };
+            return next();
+        } catch (error) {
+            logger.error('TokenManager.protect() -> failed to load the admin account', {error});
+            return res.status(500).json({Error: 'Unable to verify admin access'});
+        }
+    }
+
+    if (!token) {
+        const cookieToken = readCookie(req, SESSION_COOKIE);
+        if (cookieToken) {
+            if (!hasClientHeader(req)) {
+                logger.error('TokenManager.protect() -> cookie auth without the client header', {method: req.method, path: req.originalUrl, ip: req.ip});
+                return res.status(403).json({Error: 'Missing client header'});
+            }
+            token = cookieToken;
+        }
+    }
 
     if(!token) {
         logger.error('TokenManager.protect() -> Not authorized or no token present.', {method: req.method, path: req.originalUrl, ip: req.ip});

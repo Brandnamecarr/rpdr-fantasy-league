@@ -29,10 +29,13 @@ app.set('trust proxy', true);
 //      (local, staging, prod) restricts access to the correct frontend.
 //      Falls back to localhost:5173 for local development.
 const corsOrigin = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
+// Doc: credentials: true lets the web app send its httpOnly session cookies (#27). The custom
+//      X-RPDR-Client header that cookie auth requires forces a preflight, which only CORS_ORIGIN passes.
 app.use(cors({
     origin: corsOrigin,
     methods:['GET', 'POST', 'PATCH', 'PUT'],
-    credentials: false
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-RPDR-Client', 'X-RPDR-As-Admin'],
+    credentials: true
 }));
 
 // SUBSCRIPTION-SHELVED: see #159

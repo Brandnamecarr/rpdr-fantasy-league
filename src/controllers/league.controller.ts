@@ -5,7 +5,8 @@ import logger from "../util/logger/LoggerImpl";
 // import { isOverFreeLeagueLimit } from "../services/subscription.service";
 import { AuthRequest, CreateLeagueInput } from "../types/api-types";
 import { QueenSelectionMode } from "@prisma/client";
-import { isQueensAbsentOrEmpty } from "../services/leagueOps.service";
+import { isQueensAbsentOrEmpty, validateRegistrationQueens } from "../services/leagueOps.service";
+import { normalizeEmail } from "../util/email/normalizeEmail";
 
 // Doc: Retrieves a specific league record by league name, franchise, and season.
 // Doc: Args: req (Request) - Express request object with body containing {leagueName: string, franchise: string, season: number}, res (Response) - Express response object
@@ -44,15 +45,10 @@ export const getAllLeagues = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Retrieves all leagues that a specific user is a member of.
-// Doc: Args: req (Request) - Express request object with query parameter email (string), res (Response) - Express response object
-// Doc: Route: Likely GET /leagues/user?email=example@email.com
-export const getLeaguesByUser = async (req: Request, res: Response) => {
-    const email = req?.query?.email as string || undefined;
-    if(!email) {
-        logger.error("League.Controller.ts: email not in getLeaguesByUser query");
-        return res.status(400).json({Error: "Email required in query params."});
-    }
+// Doc: Retrieves all leagues the caller is a member of. The caller comes from the JWT; an `email` query param is ignored.
+// Doc: Route: GET /league/allUserLeagues
+export const getLeaguesByUser = async (req: AuthRequest, res: Response) => {
+    const email = req.user!.email;
     try {
         let response = await leagueService.getLeaguesByUser(email);
         if(!response) {
@@ -65,12 +61,17 @@ export const getLeaguesByUser = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Creates a new league with the specified settings and adds the owner to the users array.
-// Doc: Args: req (Request<unknown, unknown, CreateLeagueInput>) - Express request object with body containing {leagueName: string, owner: string, users: string[], maxPlayers: number, maxQueensPerTeam: number, teamName: string, franchise: string, season: number, queens: string[], queenSelectionMode?: 'OPEN' | 'MANUAL'}, res (Response) - Express response object
-// Doc: Returns: 400 when queenSelectionMode is invalid, or when a MANUAL create sends queens
-// Doc: Route: Likely POST /leagues
-export const createLeague = async (req: Request<unknown, unknown, CreateLeagueInput>, res: Response) => {
-    const {leagueName, owner, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens, queenSelectionMode} = req.body;
+// Doc: Creates a new league owned by the caller (from the JWT) and adds the owner to the users array.
+// Doc: Body: {leagueName, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens, queenSelectionMode?: 'OPEN' | 'MANUAL'}.
+// Doc: maxQueensPerTeam is the exact number of queens each team picks (per bracket in a bracket season). An `owner` field is ignored.
+// Doc: Returns: 400 when queenSelectionMode or maxQueensPerTeam is invalid, when a MANUAL create sends queens,
+// Doc: or when an OPEN create's queens don't match the exact count
+// Doc: Route: POST /league/createLeague
+export const createLeague = async (req: AuthRequest<CreateLeagueInput>, res: Response) => {
+    const {leagueName, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens, queenSelectionMode} = req.body;
+    // Doc: The owner is always the caller from the JWT; an `owner` in the body is ignored (#105).
+    const owner = req.user!.email;
+    const users = Array.isArray(req.body.users) ? [...req.body.users] : [];
 
     const mode = queenSelectionMode ?? QueenSelectionMode.OPEN;
     if (!(Object.values(QueenSelectionMode) as unknown[]).includes(mode)) {
@@ -80,7 +81,19 @@ export const createLeague = async (req: Request<unknown, unknown, CreateLeagueIn
         return res.status(400).json({ Error: 'In a Manual league the owner assigns queens, so leave queens empty' });
     }
 
-    if(!users.includes(owner)) {
+    if (!Number.isInteger(maxQueensPerTeam) || maxQueensPerTeam < 1) {
+        return res.status(400).json({ Error: 'maxQueensPerTeam must be a whole number of at least 1' });
+    }
+    if (mode === QueenSelectionMode.OPEN) {
+        // Doc: OPEN: the owner must pick exactly maxQueensPerTeam queens (per bracket in a bracket season) (#56).
+        const queenError = await validateRegistrationQueens({ franchise, season: Number(season), maxQueensPerTeam, queenSelectionMode: mode }, queens);
+        if (queenError) {
+            logger.error('League.Controller.ts: createLeague() - queen validation failed', {queenError});
+            return res.status(400).json({ Error: queenError });
+        }
+    }
+
+    if(!users.some(u => typeof u === 'string' && normalizeEmail(u) === owner)) {
         users.push(owner);
     }
 
@@ -151,15 +164,11 @@ export const getAvailableLeagues = async (req: AuthRequest, res: Response) => {
     }
 };
 
-// Doc: Fetches all leagues a user is in whose franchise/season combo is INACTIVE in ActiveSeasons.
-// Doc: Args: req (Request) - Express request with query param email (string), res (Response) - Express response object
-// Doc: Route: GET /league/inactiveUserLeagues?email=user@example.com
-export const getInactiveLeaguesByUser = async (req: Request, res: Response) => {
-    const email = req?.query?.email as string || undefined;
-    if (!email) {
-        logger.error("League.Controller.ts: email not in getInactiveLeaguesByUser query");
-        return res.status(400).json({ Error: "Email required in query params." });
-    }
+// Doc: Fetches all leagues the caller is in whose franchise/season combo is INACTIVE in ActiveSeasons.
+// Doc: The caller comes from the JWT; an `email` query param is ignored.
+// Doc: Route: GET /league/inactiveUserLeagues
+export const getInactiveLeaguesByUser = async (req: AuthRequest, res: Response) => {
+    const email = req.user!.email;
     try {
         const response = await leagueService.getInactiveLeaguesByUser(email);
         return res.status(200).json(response);

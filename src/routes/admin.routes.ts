@@ -4,6 +4,10 @@ import * as adminController from '../controllers/admin.controller';
 
 const router = Router();
 
+// Admin session (web admin panel, #27): exchange the key for a 30-minute httpOnly cookie, or end it
+router.post('/session',            adminController.startAdminSession);
+router.post('/endSession',         adminController.endAdminSession);
+
 // Database operations
 router.get('/dump',                protectAdmin, adminController.dumpDatabase);
 router.post('/dump',               protectAdmin, adminController.restoreDatabase);

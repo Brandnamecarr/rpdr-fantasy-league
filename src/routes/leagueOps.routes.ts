@@ -21,7 +21,7 @@ router.get("/getTalliedFanSurveyResults", leagueOpsController.getTalliedFanSurve
 router.post("/weeklyUpdate", requireAdmin, leagueOpsController.weeklyUpdate);
 // Doc: POST /leagueOps/weeklySurvey - Processes weekly survey results (body: {toots, boots, iconicQueens, cringeQueens, queenOfTheWeek})
 router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
-// Doc: POST /leagueOps/addUserToLeague - Adds a user to an existing league (body: {username, teamName, leagueName, queens, franchise, season}); queens must be absent or [] for a Manual league
+// Doc: POST /leagueOps/addUserToLeague - Adds the caller to an existing league (body: {teamName, leagueName, queens, franchise, season}; any username is ignored); OPEN leagues need exactly maxQueensPerTeam queens (per bracket in a bracket season), Manual leagues need queens absent or []
 router.post('/addUserToLeague', leagueOpsController.addUserToLeague);
 // Doc: POST /leagueOps/removeUserFromLeague - League owner only: removes a member and deletes their roster (body: {email, leagueName, franchise, season})
 router.post('/removeUserFromLeague', leagueOpsController.removeUserFromLeague);
