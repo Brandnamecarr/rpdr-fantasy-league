@@ -17,8 +17,8 @@
 
 ## Scoring
 
-- `weeklyUpdate` placement points overwrite each other rather than adding up (see [domain.md](domain.md#scoring)). Rerunning it for the same episode **adds the points again**. The `EpisodeResult` upsert doesn't prevent that.
-- `computeFanSurvey` can return the string `'ALREADY_COMPUTED'`, `null`, or a `Roster[]`. Callers must handle all three.
+- `weeklyUpdate` placement points overwrite each other rather than adding up (see [domain.md](domain.md#scoring)). Rerunning it for the same episode is **refused with 409** and writes nothing (#108): an episode that already has an `EpisodeResult` counts as scored. To rescore an episode you have to remove its `EpisodeResult` row and undo the points by hand; there is no correction route yet.
+- `weeklySurvey` is refused with 409 for an episode that already has a `WeeklySurveyResult` row (#147).
 - `endOfSeasonUpdate` doesn't set the season `INACTIVE`; that's a separate admin step.
 
 ## Runtime

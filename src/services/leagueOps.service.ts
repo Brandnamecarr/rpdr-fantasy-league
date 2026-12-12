@@ -8,10 +8,22 @@ import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./quee
 // import { isOverFreeLeagueLimit } from "./subscription.service";
 import * as notificationService from "./notification.service";
 import {League, Roster, User, BracketName, Prisma} from '@prisma/client';
-import { TalliedEpisodeSurvey } from '../types/domain-types';
-import { LeagueKey } from '../util/league/leagueKey';
+import { TalliedEpisodeSurvey, FanSurveyComputeResult } from '../types/domain-types';
+import { LeagueKey, isUniqueViolation } from '../util/league/leagueKey';
 import {WeeklyBonusPoints, PointManipulation, LeaguePointAwards, FanSurveyPoints} from '../enums/enums';
 import { QueenStatus, JoinRequestStatus, NotificationType, QueenSelectionMode } from "@prisma/client";
+
+// Doc: Thrown when an episode's scoring (weeklyUpdate, #108) or survey bonus (weeklySurvey, #147) was already
+// Doc: applied. Nothing is written when it is thrown. Controllers map it to 409.
+export class AlreadyAppliedError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'AlreadyAppliedError';
+    }
+}
+
+// Doc: Interactive transactions that rewrite every roster in a season can run past Prisma's 5s default.
+const SCORING_TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
 
 // Doc: Helper function that calculates point changes for queens based on weekly episode results.
 // Doc: Args: maxiWinner (string[]) - Maxi challenge winners, isSnatchGame (boolean) - Whether episode is Snatch Game, miniWinner (string[]) - Mini challenge winners, topQueens (string[]) - Top placement queens, safeQueens (string[]) - Safe queens, bottomQueens (string[]) - Bottom placement queens, lipSyncWinner (string[]) - Lip sync winners, eliminated (string[]) - Eliminated queens
@@ -55,6 +67,7 @@ const weeklyUpdateObjectHelper = (maxiWinner: string[], isSnatchGame: boolean, m
 // Doc: Processes weekly episode results and updates all affected rosters' points using a database transaction.
 // Doc: Args: franchise, season, episode - identify the episode; maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, lipSyncWinner, eliminated - episode result data; bracketName - optional bracket filter
 // Doc: Returns: Promise<Roster[] | null> - Array of updated roster records or null on failure
+// Doc: Throws AlreadyAppliedError if the episode already has an EpisodeResult; nothing is written then (#108).
 export const weeklyUpdate = async (franchise: string, season: number, episode: number, maxiWinner: string[], isSnatchGame: boolean, miniWinner: string[], topQueens: string[],
     safeQueens: string[], bottomQueens: string[], lipSyncWinner: string[], eliminated: string[], bracketName?: BracketName) => {
         logger.info('LeagueOps.Service.ts: weeklyUpdate() - processing weekly episode results', {franchise, season, episode, maxiWinner, isSnatchGame, eliminated, bracketName});
@@ -82,59 +95,67 @@ export const weeklyUpdate = async (franchise: string, season: number, episode: n
             logger.debug('LeagueOps.Service.ts: weeklyUpdate() - applied bracket filter', {bracketName, bracketQueens: bracket.queens.length});
         }
 
-        // 1. load all records from the Roster column
+        // The already-scored check and every write run in one transaction (#108). Creating the
+        // EpisodeResult row first claims the episode: a concurrent call for the same episode blocks on
+        // the unique key, then fails with P2002 and rolls back without writing anything.
         try {
-            let rosters = await getRostersByFranchiseAndLeague(franchise, season);
-
-            if(!rosters) {
-                logger.error('LeagueOps.Service.ts: weeklyUpdate() - no rosters found for franchise/season', {franchise, season});
-                return null;
-            }
-            logger.debug('LeagueOps.Service.ts: weeklyUpdate() - loaded rosters to update', {rosterCount: rosters.length, franchise, season});
-
-            // 2. Iterate through the records and then update them...
-            const updatePromises = rosters.map((roster) => {
-                // Calculate how many points this specific user earned this week
-                // based on the queens currently in their roster array
-                const pointsEarnedThisWeek = roster.queens.reduce((total, queenName) => {
-                    const score = weeklyQueenScores[queenName] || 0;
-                    return total + score;
-                }, 0);
-        
-                const newTotal = Math.max(0, roster.currentPoints + pointsEarnedThisWeek);
-                return prisma.roster.update({
-                where: { recordId: roster.recordId },
-                data: {
-                    currentPoints: { set: newTotal },
-                    pointUpdates: { push: pointsEarnedThisWeek },
-                },
+            const results = await prisma.$transaction(async (tx) => {
+                const existing = await tx.episodeResult.findUnique({
+                    where: { franchise_season_episode: { franchise, season, episode } },
                 });
-            }); // updatePromises //
-        
-            // 3. Execute all updates as a single transaction
-            // This is much faster and safer than updating one-by-one in a loop
-            const results = await prisma.$transaction(updatePromises);
+                if (existing) {
+                    throw new AlreadyAppliedError(`Episode ${episode} of ${franchise} season ${season} is already scored`);
+                }
+                try {
+                    await tx.episodeResult.create({
+                        data: { franchise, season, episode, maxiWinner, topQueens, eliminated, lipSyncWinner, isSnatchGame },
+                    });
+                } catch (error) {
+                    if (isUniqueViolation(error)) {
+                        throw new AlreadyAppliedError(`Episode ${episode} of ${franchise} season ${season} is already scored`);
+                    }
+                    throw error;
+                }
 
-            logger.info(`LeagueOps.Service.ts: Just updated ${results.length} records`);
+                const rosters = await tx.roster.findMany({ where: { franchise, season } });
+                logger.debug('LeagueOps.Service.ts: weeklyUpdate() - loaded rosters to update', {rosterCount: rosters.length, franchise, season});
 
-            await prisma.episodeResult.upsert({
-                where: { franchise_season_episode: { franchise, season, episode } },
-                create: { franchise, season, episode, maxiWinner, topQueens, eliminated, lipSyncWinner, isSnatchGame },
-                update: { maxiWinner, topQueens, eliminated, lipSyncWinner, isSnatchGame },
-            });
-            logger.info('LeagueOps.Service.ts: weeklyUpdate() - episode result saved', {franchise, season, episode});
+                const updated: Roster[] = [];
+                for (const roster of rosters) {
+                    // Points this user earned this week from the queens currently on their roster
+                    const pointsEarnedThisWeek = roster.queens.reduce((total, queenName) => {
+                        const score = weeklyQueenScores[queenName] || 0;
+                        return total + score;
+                    }, 0);
 
-            if (eliminated.length > 0) {
-                await prisma.queen.updateMany({
-                    where: { franchise, season, name: { in: eliminated } },
-                    data: { status: QueenStatus.ELIMINATED },
-                });
-                logger.info('LeagueOps.Service.ts: weeklyUpdate() - marked queens as ELIMINATED in DB', { eliminated });
-            }
+                    const newTotal = Math.max(0, roster.currentPoints + pointsEarnedThisWeek);
+                    updated.push(await tx.roster.update({
+                        where: { recordId: roster.recordId },
+                        data: {
+                            currentPoints: { set: newTotal },
+                            pointUpdates: { push: pointsEarnedThisWeek },
+                        },
+                    }));
+                }
 
+                if (eliminated.length > 0) {
+                    await tx.queen.updateMany({
+                        where: { franchise, season, name: { in: eliminated } },
+                        data: { status: QueenStatus.ELIMINATED },
+                    });
+                    logger.info('LeagueOps.Service.ts: weeklyUpdate() - marked queens as ELIMINATED in DB', { eliminated });
+                }
+                return updated;
+            }, SCORING_TX_OPTIONS);
+
+            logger.info(`LeagueOps.Service.ts: weeklyUpdate() - scored episode, updated ${results.length} records`, {franchise, season, episode});
             return results;
 
         } catch (error) {
+          if (error instanceof AlreadyAppliedError) {
+              logger.warn('LeagueOps.Service.ts: weeklyUpdate() - episode already scored, nothing written', {franchise, season, episode});
+              throw error;
+          }
           logger.error(`LeagueOps.Service.ts: weeklyUpdate() - transaction failed`, {franchise, season, error});
           return null;
         }
@@ -182,10 +203,11 @@ const weeklySurveyObjectHelper = (toots: string[], boots: string[], iconicQueens
 };
 
 // Doc: Processes weekly survey results and updates all rosters' points based on bonus/penalty categories.
-// Doc: Args: franchise, season - scope updates to the correct season; toots, boots, iconicQueens, cringeQueens, queenOfTheWeek - survey results
+// Doc: Args: franchise, season, episode - identify the episode; toots, boots, iconicQueens, cringeQueens, queenOfTheWeek - survey results
 // Doc: Returns: Promise<Roster[] | null> - Array of updated roster records or null on failure
-export const weeklySurvey = async (franchise: string, season: number, toots: string[], boots: string[], iconicQueens: string[], cringeQueens: string[], queenOfTheWeek: string[], bracketName?: BracketName) => {
-    logger.info('LeagueOps.Service.ts: weeklySurvey() - processing weekly survey results', {franchise, season, tootCount: toots.length, bootCount: boots.length, queenOfTheWeek});
+// Doc: Throws AlreadyAppliedError if this episode's survey was already applied; nothing is written then (#147).
+export const weeklySurvey = async (franchise: string, season: number, episode: number, toots: string[], boots: string[], iconicQueens: string[], cringeQueens: string[], queenOfTheWeek: string[], bracketName?: BracketName) => {
+    logger.info('LeagueOps.Service.ts: weeklySurvey() - processing weekly survey results', {franchise, season, episode, tootCount: toots.length, bootCount: boots.length, queenOfTheWeek});
     //1. Do point adjustments //
     let weeklySurveyUpdate = weeklySurveyObjectHelper(toots, boots, iconicQueens, cringeQueens, queenOfTheWeek);
     if(!weeklySurveyUpdate) {
@@ -209,30 +231,40 @@ export const weeklySurvey = async (franchise: string, season: number, toots: str
         logger.debug('LeagueOps.Service.ts: weeklySurvey() - applied bracket filter', {bracketName, bracketQueens: bracket.queens.length});
     }
 
-    //2. Load rosters scoped to this franchise+season //
+    //2. Record the survey and update rosters in one transaction (#147). Creating the WeeklySurveyResult
+    //   row first claims the episode, so a second or concurrent call fails with P2002 and writes nothing.
     try {
-        let rosters = await getRostersByFranchiseAndLeague(franchise, season);
-        if(!rosters) {
-            logger.error("LeagueOps.Service.ts: weeklySurvey() - failed to load rosters from database");
-            return null;
-        }
-        logger.debug('LeagueOps.Service.ts: weeklySurvey() - loaded rosters for survey update', {rosterCount: rosters.length});
-        // 3. Handle updates //
-        const updatePromises = rosters.map((roster) => {
-            const pointsEarnedThisWeek = roster.queens.reduce((total, queenName) => {
-                return total + (weeklySurveyUpdate[queenName] || 0);
-            }, 0);
-            return buildMergedPointUpdate(roster, pointsEarnedThisWeek);
-        });
-    
-        // 3. Execute all updates as a single transaction
-        // This is much faster and safer than updating one-by-one in a loop
-        const results = await prisma.$transaction(updatePromises);
-    
-        logger.info(`LeagueOps.Service.ts: Just updated ${results.length} records`, {info: "weeklySurvey log"});
+        const results = await prisma.$transaction(async (tx) => {
+            try {
+                await tx.weeklySurveyResult.create({ data: { franchise, season, episode } });
+            } catch (error) {
+                if (isUniqueViolation(error)) {
+                    throw new AlreadyAppliedError(`The weekly survey for episode ${episode} of ${franchise} season ${season} is already applied`);
+                }
+                throw error;
+            }
+
+            const rosters = await tx.roster.findMany({ where: { franchise, season } });
+            logger.debug('LeagueOps.Service.ts: weeklySurvey() - loaded rosters for survey update', {rosterCount: rosters.length});
+
+            const updated: Roster[] = [];
+            for (const roster of rosters) {
+                const pointsEarnedThisWeek = roster.queens.reduce((total, queenName) => {
+                    return total + (weeklySurveyUpdate[queenName] || 0);
+                }, 0);
+                updated.push(await buildMergedPointUpdate(roster, pointsEarnedThisWeek, tx));
+            }
+            return updated;
+        }, SCORING_TX_OPTIONS);
+
+        logger.info(`LeagueOps.Service.ts: Just updated ${results.length} records`, {info: "weeklySurvey log", franchise, season, episode});
         return results;
-        
+
     } catch (error) {
+        if (error instanceof AlreadyAppliedError) {
+            logger.warn('LeagueOps.Service.ts: weeklySurvey() - survey already applied, nothing written', {franchise, season, episode});
+            throw error;
+        }
         logger.error('LeagueOps.Service.ts: Failed to update points for weeklySurvey(): ', {error: error});
     }
 
@@ -833,7 +865,7 @@ export const submitFanSurvey = async (
 
 // Doc: Builds the Prisma update op that increments currentPoints and merges pointsEarned into
 //      the last entry of pointUpdates (survey points share an episode entry with episode points).
-const buildMergedPointUpdate = (roster: Roster, pointsEarned: number) => {
+const buildMergedPointUpdate = (roster: Roster, pointsEarned: number, db: Prisma.TransactionClient = prisma) => {
     const pointUpdateArray = [...roster.pointUpdates];
     if (pointUpdateArray.length > 0) {
         pointUpdateArray[pointUpdateArray.length - 1] += pointsEarned;
@@ -841,7 +873,7 @@ const buildMergedPointUpdate = (roster: Roster, pointsEarned: number) => {
         pointUpdateArray.push(pointsEarned);
     }
     const newTotal = Math.max(0, roster.currentPoints + pointsEarned);
-    return prisma.roster.update({
+    return db.roster.update({
         where: { recordId: roster.recordId },
         data: {
             currentPoints: { set: newTotal },
@@ -864,8 +896,8 @@ const tallyVotes = (responses: { [key: string]: unknown }[], field: string): str
 // Doc: Tallies all fan survey responses for an episode, finds the plurality winner(s) per category, and adjusts all roster points accordingly.
 // Doc: Awards points to all tied queens in the event of a tie. Safe to call only once — guards via the computed flag on FanSurvey.
 // Doc: Args: franchise, season, episode - identify the episode to compute
-// Doc: Returns: Promise<Roster[] | null> - Updated roster records, null if no responses/rosters, or 'ALREADY_COMPUTED' string sentinel
-export const computeFanSurvey = async (franchise: string, season: number, episode: number, bracketName?: BracketName) => {
+// Doc: Returns: Promise<FanSurveyComputeResult> - one typed result per outcome (#121). Database errors throw.
+export const computeFanSurvey = async (franchise: string, season: number, episode: number, bracketName?: BracketName): Promise<FanSurveyComputeResult> => {
     logger.info('LeagueOps.Service.ts: computeFanSurvey() - tallying votes', {franchise, season, episode, bracketName});
 
     const survey = await prisma.fanSurvey.findUnique({
@@ -873,13 +905,13 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
     });
     if (survey?.computed) {
         logger.info('LeagueOps.Service.ts: computeFanSurvey() - already computed, skipping', {franchise, season, episode});
-        return 'ALREADY_COMPUTED' as const;
+        return { status: 'already_computed' };
     }
 
     const responses = await prisma.fanSurveyData.findMany({ where: { franchise, season, episode } });
     if (responses.length === 0) {
         logger.error('LeagueOps.Service.ts: computeFanSurvey() - no responses found for episode', {franchise, season, episode});
-        return null;
+        return { status: 'no_responses' };
     }
 
     // Tally each category — ties give points to all tied queens
@@ -907,7 +939,7 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
         const bracket = await prisma.bracket.findFirst({ where: { franchise, season, bracketName } });
         if (!bracket) {
             logger.error('LeagueOps.Service.ts: computeFanSurvey() - bracket not found', {franchise, season, bracketName});
-            return null;
+            return { status: 'bracket_not_found' };
         }
         const bracketQueens = new Set(bracket.queens);
         for (const queen of Object.keys(scores)) {
@@ -918,35 +950,30 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
         logger.debug('LeagueOps.Service.ts: computeFanSurvey() - applied bracket filter', {bracketName, bracketQueens: bracket.queens.length});
     }
 
-    try {
-        const rosters = await getRostersByFranchiseAndLeague(franchise, season);
-        if (!rosters || rosters.length === 0) {
-            logger.error('LeagueOps.Service.ts: computeFanSurvey() - no rosters found', {franchise, season});
-            return null;
-        }
-
-        const updatePromises = rosters.map(roster => {
-            const pointsEarned = roster.queens.reduce((total, queenName) =>
-                total + (scores[queenName] || 0), 0);
-            return buildMergedPointUpdate(roster, pointsEarned);
-        });
-
-        const results = await prisma.$transaction(updatePromises);
-        logger.info(`LeagueOps.Service.ts: computeFanSurvey() - updated ${results.length} rosters`, {franchise, season, episode});
-
-        if (survey) {
-            await prisma.fanSurvey.update({
-                where: { id: survey.id },
-                data: { computed: true },
-            });
-            logger.info('LeagueOps.Service.ts: computeFanSurvey() - marked survey as computed', {franchise, season, episode});
-        }
-
-        return results;
-    } catch (error) {
-        logger.error('LeagueOps.Service.ts: computeFanSurvey() - transaction failed', {franchise, season, episode, error});
-        return null;
+    const rosters = await getRostersByFranchiseAndLeague(franchise, season);
+    if (rosters.length === 0) {
+        logger.error('LeagueOps.Service.ts: computeFanSurvey() - no rosters found', {franchise, season});
+        return { status: 'no_rosters' };
     }
+
+    const updatePromises = rosters.map(roster => {
+        const pointsEarned = roster.queens.reduce((total, queenName) =>
+            total + (scores[queenName] || 0), 0);
+        return buildMergedPointUpdate(roster, pointsEarned);
+    });
+
+    const results = await prisma.$transaction(updatePromises);
+    logger.info(`LeagueOps.Service.ts: computeFanSurvey() - updated ${results.length} rosters`, {franchise, season, episode});
+
+    if (survey) {
+        await prisma.fanSurvey.update({
+            where: { id: survey.id },
+            data: { computed: true },
+        });
+        logger.info('LeagueOps.Service.ts: computeFanSurvey() - marked survey as computed', {franchise, season, episode});
+    }
+
+    return { status: 'computed', rosters: results };
 };
 
 // Doc: Stores one season finale survey response per user per season.

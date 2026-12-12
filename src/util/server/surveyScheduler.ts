@@ -18,12 +18,18 @@ async function computeClosedSurveys(): Promise<void> {
     for (const { franchise, season, episode } of closedUncomputed) {
         try {
             const result = await computeFanSurvey(franchise, season, episode);
-            if (result === 'ALREADY_COMPUTED') {
-                logger.info('SurveyScheduler: already computed (race condition guard)', { franchise, season, episode });
-            } else if (result === null) {
-                logger.info('SurveyScheduler: no responses found, skipping', { franchise, season, episode });
-            } else {
-                logger.info(`SurveyScheduler: computed survey — updated ${result.length} roster(s)`, { franchise, season, episode });
+            switch (result.status) {
+                case 'already_computed':
+                    logger.info('SurveyScheduler: already computed (race condition guard)', { franchise, season, episode });
+                    break;
+                case 'no_responses':
+                case 'no_rosters':
+                case 'bracket_not_found':
+                    logger.info('SurveyScheduler: nothing to compute, skipping', { franchise, season, episode, status: result.status });
+                    break;
+                case 'computed':
+                    logger.info(`SurveyScheduler: computed survey — updated ${result.rosters.length} roster(s)`, { franchise, season, episode });
+                    break;
             }
         } catch (err) {
             logger.error('SurveyScheduler: error computing survey', { franchise, season, episode, err });

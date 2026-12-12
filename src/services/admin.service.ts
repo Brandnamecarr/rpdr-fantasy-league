@@ -24,6 +24,7 @@ export const TABLE_REGISTRY: Record<string, { fetchAll: () => Promise<Record<str
     fanSurveyData:          { fetchAll: () => prisma.fanSurveyData.findMany() },
     seasonFinaleResponses:  { fetchAll: () => prisma.seasonFinaleResponse.findMany() },
     episodeResults:         { fetchAll: () => prisma.episodeResult.findMany() },
+    weeklySurveyResults:    { fetchAll: () => prisma.weeklySurveyResult.findMany() },
     workflowExecutionResults: { fetchAll: () => prisma.workflowExecutionResults.findMany() },
 };
 
@@ -181,6 +182,12 @@ const DUMP_TABLES = [
         fetchAll: () => prisma.episodeResult.findMany(),
         wipe: () => prisma.episodeResult.deleteMany(),
         insert: (records) => prisma.episodeResult.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'weeklySurveyResults', model: 'WeeklySurveyResult', idColumn: 'id',
+        fetchAll: () => prisma.weeklySurveyResult.findMany(),
+        wipe: () => prisma.weeklySurveyResult.deleteMany(),
+        insert: (records) => prisma.weeklySurveyResult.createMany({ data: records }),
     }),
     dumpTable({
         key: 'workflowExecutionResults', model: 'WorkflowExecutionResults', idColumn: 'id',

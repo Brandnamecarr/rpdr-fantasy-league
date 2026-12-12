@@ -246,6 +246,18 @@ model EpisodeResult {
   @@unique([franchise, season, episode])
 }
 
+// Doc: One row per weeklySurvey bonus applied to an episode. Its unique key is what refuses a second
+// Doc: POST /leagueOps/weeklySurvey for the same franchise/season/episode (#147).
+model WeeklySurveyResult {
+  id        Int      @id @default(autoincrement())
+  franchise String
+  season    Int
+  episode   Int
+  appliedAt DateTime @default(now())
+
+  @@unique([franchise, season, episode])
+}
+
 model WorkflowExecutionResults {
   id         Int      @id @default(autoincrement())
   name       String
