@@ -32,11 +32,12 @@ export interface QueenInput {
 }
 
 // Doc: Input structure for creating new league records
-// Doc: Properties: leagueName (string), owner (string), users (string[]), maxPlayers (number), maxQueensPerTeam (number), franchise (string), season (number), teamName (string), queens (string[], optional)
+// Doc: Properties: leagueName (string), owner (string, ignored: the caller owns the league), users (string[]), maxPlayers (number), maxQueensPerTeam (number, the exact pick per team or per bracket), franchise (string), season (number), teamName (string), queens (string[], optional)
 // Doc: queenSelectionMode (optional, 'OPEN' | 'MANUAL', default OPEN; locked after creation). A MANUAL create must leave queens absent or [], and the owner's roster starts with queens: [].
 export interface CreateLeagueInput {
     leagueName: string;
-    owner: string;
+    // Doc: Ignored: the owner is the caller from the JWT (#105). Kept optional so older clients still validate.
+    owner?: string;
     users: string[];
     maxPlayers: number;
     maxQueensPerTeam: number;
@@ -84,7 +85,8 @@ export interface WeeklySurveyBody {
 
 // Doc: Request body for POST /leagueOps/addUserToLeague.
 export interface AddUserToLeagueBody {
-    username: string;
+    // Doc: Ignored: the user added is the caller from the JWT (#105). Kept optional so older clients still validate.
+    username?: string;
     teamName: string;
     leagueName: string;
     queens: string[];

@@ -7,7 +7,7 @@ import app from '../app';
 import { createLeague } from '../controllers/league.controller';
 import { addUserToLeague } from '../controllers/leagueOps.controller';
 import { createJoinRequest, approveJoinRequest } from '../services/leagueOps.service';
-import { AddUserToLeagueBody, CreateLeagueInput } from '../types/api-types';
+import { AddUserToLeagueBody, AuthRequest, CreateLeagueInput } from '../types/api-types';
 
 // SUBSCRIPTION-SHELVED: see #159. These tests prove the subscription feature is hidden and the
 // 1-league free-tier cap is lifted. Update them when subscriptions are restored.
@@ -109,11 +109,12 @@ describe('the 1-league free-tier cap is lifted', () => {
 
     it('createLeague responds 201 for a user already in a league', async () => {
         const req = {
+            user: { id: 1, email: 'BUSY@X.COM' },
             body: {
-                leagueName: 'Second League', owner: 'busy@x.com', users: [], maxPlayers: 8, maxQueensPerTeam: 3,
-                teamName: 'Team', franchise: 'USA', season: 19, queens: [],
+                leagueName: 'Second League', users: [], maxPlayers: 8, maxQueensPerTeam: 1,
+                teamName: 'Team', franchise: 'USA', season: 19, queens: ['Shea'],
             },
-        } as unknown as Request<unknown, unknown, CreateLeagueInput>;
+        } as unknown as AuthRequest<CreateLeagueInput>;
         const res = mockRes();
 
         await createLeague(req, res);
@@ -123,9 +124,11 @@ describe('the 1-league free-tier cap is lifted', () => {
 
     it('addUserToLeague responds 201 for a user already in a league', async () => {
         db.league.findFirst.mockResolvedValue(league());
+        db.league.findFirst.mockResolvedValue(league({ maxQueensPerTeam: 1 }));
         const req = {
-            body: { username: 'busy@x.com', teamName: 'Team', leagueName: 'Werk Room', queens: [], franchise: 'USA', season: 19 },
-        } as unknown as Request<unknown, unknown, AddUserToLeagueBody>;
+            user: { id: 2, email: 'BUSY@X.COM' },
+            body: { teamName: 'Team', leagueName: 'Werk Room', queens: ['Shea'], franchise: 'USA', season: 19 },
+        } as unknown as AuthRequest<AddUserToLeagueBody>;
         const res = mockRes();
 
         await addUserToLeague(req, res);
@@ -145,10 +148,10 @@ describe('the 1-league free-tier cap is lifted', () => {
     it('approveJoinRequest resolves for a requester already in a league', async () => {
         const pending = {
             id: 7, leagueName: 'Werk Room', franchise: 'USA', season: 19, requester: 'BUSY@X.COM',
-            teamName: 'Team', queens: [], status: 'PENDING',
+            teamName: 'Team', queens: ['Shea'], status: 'PENDING',
         };
         db.leagueJoinRequest.findUnique.mockResolvedValue(pending);
-        db.league.findFirst.mockResolvedValue(league());
+        db.league.findFirst.mockResolvedValue(league({ maxQueensPerTeam: 1 }));
         db.leagueJoinRequest.updateMany.mockResolvedValue({ count: 1 });
         db.leagueJoinRequest.findUniqueOrThrow.mockResolvedValue({ ...pending, status: 'APPROVED' });
 

@@ -10,7 +10,7 @@
 | **Season** | A season number within a franchise. `(franchise, season)` identifies a season everywhere. | `ActiveSeasons` |
 | **Season status** | `UPCOMING`: announced, the cast may be known, and leagues can form. `ACTIVE`: airing, so scoring and surveys run. `INACTIVE`: over and archived. | `ActiveSeasons.activityStatus` |
 | **Queen** | A contestant in one franchise+season. Status: `ACTIVE`, `ELIMINATED`, `WINNER`, `RUNNER_UP`, `MS_CONGENIALITY`, `UNKNOWN_OR_ERROR`. | `Queen` |
-| **League** | A group of users playing one franchise+season. It has an owner, a member list, a `maxPlayers` cap, `maxQueensPerTeam` (default 3), and a queen selection mode (`OPEN` or `MANUAL`, locked at creation). | `League` |
+| **League** | A group of users playing one franchise+season. It has an owner, a member list, a `maxPlayers` cap, `maxQueensPerTeam` (default 3: the exact number of queens each team picks, per bracket in a bracket season), and a queen selection mode (`OPEN` or `MANUAL`, locked at creation). | `League` |
 | **Roster** / **team** | One user's team in one league: a `teamName`, the queens they picked, `currentPoints`, and `pointUpdates` (an array holding the points earned at each scoring event). | `Roster` |
 | **Bracket** | Some seasons (e.g. All Stars 11) split the cast into groups `A`/`B`/`C` that compete in different episodes. When a season uses brackets, scoring and look-scraping are filtered to one bracket. | `Bracket`, `ActiveSeasons.isUsingBrackets` |
 | **Episode result** | The official outcome of an episode, entered by an admin: maxi winner(s), top queens, eliminated queens, lip-sync winner, and whether it was Snatch Game. | `EpisodeResult` |

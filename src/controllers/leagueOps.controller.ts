@@ -63,11 +63,12 @@ export const weeklySurvey = async (req: Request<unknown, unknown, WeeklySurveyBo
     }
 };
 
-// Doc: Adds a user to an existing league with their team name and selected queens.
-// Doc: Args: req (Request<unknown, unknown, AddUserToLeagueBody>) - Express request object with body containing {username: string, teamName: string, leagueName: string, queens: string[], franchise: string, season: number}, res (Response) - Express response object
-// Doc: Route: Likely POST /league-ops/add-user
-export const addUserToLeague = async (req: Request<unknown, unknown, AddUserToLeagueBody>, res: Response) => {
-    const {username, teamName, leagueName, queens, franchise, season} = req.body;
+// Doc: Adds the caller (from the JWT) to an existing league with their team name and selected queens.
+// Doc: Body: {teamName, leagueName, queens, franchise, season}. A `username` field is ignored (#105).
+// Doc: Route: POST /leagueOps/addUserToLeague
+export const addUserToLeague = async (req: AuthRequest<AddUserToLeagueBody>, res: Response) => {
+    const {teamName, leagueName, queens, franchise, season} = req.body;
+    const username = req.user!.email;
     logger.debug('LeagueOps.Controller.ts: addUserToLeague() called with: ', {username, teamName, leagueName, franchise, season});
     try {
         const result = await leagueService.getLeague(leagueName, franchise, season);
@@ -94,7 +95,7 @@ export const addUserToLeague = async (req: Request<unknown, unknown, AddUserToLe
             return res.status(400).json({ Error: bracketError });
         }
 
-        const resp = await leagueOpsService.addUserToLeague(username, teamName, league, queens, league.franchise, league.season);
+        const resp = await leagueOpsService.addUserToLeague(username, teamName, league, queens ?? [], league.franchise, league.season);
         if(!resp) {
             return res.status(400).json({Error: `Error adding ${username} to ${leagueName}`});
         }
@@ -528,6 +529,9 @@ export const approveJoinRequest = async (req: AuthRequest<JoinRequestIdBody>, re
         }
         if (err?.message === 'REQUEST_NOT_PENDING') {
             return res.status(409).json({ Error: 'This request has already been resolved' });
+        }
+        if (err?.message === 'INVALID_QUEENS') {
+            return res.status(400).json({ Error: "This request's queens don't match the league's queen count, so it can't be approved" });
         }
         // SUBSCRIPTION-SHELVED: see #159
         // if (err?.message === 'FREE_TIER_LEAGUE_LIMIT') {

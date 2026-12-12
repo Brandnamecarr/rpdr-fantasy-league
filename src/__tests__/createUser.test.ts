@@ -38,6 +38,7 @@ const fakeCreate = (args: { data: Record<string, unknown>; select?: Record<strin
 const mockRes = () => {
     const res: Partial<Response> = {};
     res.status = jest.fn().mockReturnValue(res);
+    res.cookie = jest.fn().mockReturnValue(res);
     res.json = jest.fn().mockReturnValue(res);
     return res as Response & { status: jest.Mock; json: jest.Mock };
 };

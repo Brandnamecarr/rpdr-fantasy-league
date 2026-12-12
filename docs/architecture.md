@@ -29,7 +29,7 @@ src/
 
 A request passes through these middlewares in order:
 1. `trust proxy` (so `req.ip` is the real client IP behind the ALB).
-2. CORS, restricted to the `CORS_ORIGIN` origin and to `GET`/`POST`/`PATCH`/`PUT`.
+2. CORS, restricted to the `CORS_ORIGIN` origin and to `GET`/`POST`/`PATCH`/`PUT`, with `credentials: true` so the web app can send its session cookies, and the `X-RPDR-Client`/`X-RPDR-As-Admin` headers allowed.
 3. `express.json()`.
 
 The `/subscription/webhook` raw parser is commented out while subscriptions are shelved (#159). If it comes back, it must sit before `express.json()` again.
@@ -43,8 +43,8 @@ Services signal business-rule failures by **throwing string error codes** (e.g. 
 
 | Mechanism | How | Used on |
 |---|---|---|
-| `protect` | `Authorization: Bearer <JWT>`. The JWT is signed with `JWT_SECRET`, expires after **1h**, and carries `{id, email}`. The decoded payload goes on `req.user` (`AuthRequest`). | Most routers, via `router.use(protect)` |
-| `protectAdmin` | `Authorization: Bearer <ADMIN_API_KEY>`. A static key that never expires. | `/admin/*`, `/users/setAdmin` |
+| `protect` | The user JWT, from `Authorization: Bearer <JWT>` (iOS, scripts) or the `rpdr_session` httpOnly cookie (web). The JWT is signed with `JWT_SECRET`, expires after **1h**, and carries `{id, email}`. The decoded payload goes on `req.user` (`AuthRequest`). With `X-RPDR-As-Admin` and a valid admin session cookie, `req.user` is the first `ADMIN_EMAIL` account instead. | Most routers, via `router.use(protect)` |
+| `protectAdmin` | `Authorization: Bearer <ADMIN_API_KEY>` (a static key that never expires), or the `rpdr_admin_session` httpOnly cookie from `POST /admin/session` (30 minutes). | `/admin/*`, `/users/setAdmin` |
 | `isAdminEmail()` | Checks the email against the `ADMIN_EMAIL` comma-separated allowlist, case-insensitively. | Admin-only checks inside notification handlers. `GET /admin/getJwt` mints a JWT for the first allowlisted user. |
 | `User.isAdmin` | A database flag set through `POST /users/setAdmin`. | `updateSeason` checks it before allowing a status change to `INACTIVE`. |
 
@@ -52,7 +52,11 @@ Services signal business-rule failures by **throwing string error codes** (e.g. 
 
 The JWT comes from `POST /users/auth` (log in) or `POST /users/create` (sign up). There is **no refresh token**: after an hour the user has to log in again.
 
-The admin panel holds the admin key and calls `GET /admin/getJwt` to get a JWT, which it uses for routes that only accept `protect`.
+**Browser sessions (#27).** The web app keeps no credential in JavaScript. `POST /users/auth` and `/users/create` set the `rpdr_session` httpOnly cookie, and leave the token out of the body when the request has the `X-RPDR-Client` header (other clients still get it). `POST /users/logout` clears it. The admin panel trades the key once at `POST /admin/session` for the `rpdr_admin_session` cookie (signed with a separate secret derived from `JWT_SECRET`, so neither token passes as the other) and ends it at `POST /admin/endSession`. Both helpers are in `src/util/credentials/authCookies.ts`.
+
+- **CSRF guard:** a request authenticated by a cookie must also send `X-RPDR-Client`. That custom header forces a CORS preflight, which only `CORS_ORIGIN` passes. Without it, `protect` returns 403 and `protectAdmin` returns 401.
+- **Cookie flags:** `HttpOnly`, `Path=/`, `Secure` in production. `AUTH_COOKIE_SAMESITE` sets `SameSite`: `lax` (default) when the web app and the API share a site (for example `app.example.com` and `api.example.com`), or `none` when they're on different sites (which forces `Secure`).
+- `GET /admin/getJwt` still mints a JWT for scripts; the web admin panel uses `X-RPDR-As-Admin` instead.
 
 ## Background work (in-process, single instance)
 

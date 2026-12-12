@@ -42,7 +42,7 @@ const OWNER = 'OWNER@X.COM';
 const JOINER = 'JOINER@X.COM';
 const openLeague: League = {
     id: 1, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: OWNER, users: [OWNER],
-    maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, queenSelectionMode: 'OPEN',
+    maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 2, queenSelectionMode: 'OPEN',
 };
 const manualLeague: League = { ...openLeague, queenSelectionMode: 'MANUAL' };
 
@@ -55,8 +55,9 @@ const mockRes = () => {
 
 const callCreate = async (body: Record<string, unknown>) => {
     const req = {
+        user: { id: 1, email: OWNER },
         body: {
-            leagueName: 'Werk Room', owner: OWNER, users: [], maxPlayers: 8, maxQueensPerTeam: 3,
+            leagueName: 'Werk Room', users: [], maxPlayers: 8, maxQueensPerTeam: 2,
             teamName: 'Team A', franchise: 'USA', season: 19, ...body,
         },
     } as unknown as Request;
@@ -67,7 +68,8 @@ const callCreate = async (body: Record<string, unknown>) => {
 
 const callAdd = async (body: Record<string, unknown>) => {
     const req = {
-        body: { username: JOINER, teamName: 'Team B', leagueName: 'Werk Room', franchise: 'USA', season: 19, ...body },
+        user: { id: 2, email: JOINER },
+        body: { teamName: 'Team B', leagueName: 'Werk Room', franchise: 'USA', season: 19, ...body },
     } as unknown as Request;
     const res = mockRes();
     await addUserToLeague(req as never, res);
