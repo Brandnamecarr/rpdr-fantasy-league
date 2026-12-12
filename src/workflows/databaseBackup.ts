@@ -1,6 +1,6 @@
 // Doc: DatabaseBackup dumps every table in the database (via admin.service.ts, the same logic behind
 // Doc: GET /admin/dump) and uploads the JSON as a timestamped object in S3. `id` is the contract with
-// Doc: the frontend (WorkflowsTab.tsx's hardcoded WORKFLOWS list) — keep it in sync if either side changes.
+// Doc: the frontend (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) — keep it in sync if either side changes.
 import logger from '../util/logger/LoggerImpl';
 import { putFile } from '../util/aws/S3Manager';
 import { buildDatabaseDump } from '../services/admin.service';

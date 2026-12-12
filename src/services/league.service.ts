@@ -88,25 +88,25 @@ export const createLeague = async (leaguename: string, rawOwner: string, rawUser
     return newLeague;
 };
 
-// Doc: Deletes a league and every roster associated with it. leagueName is not a Prisma FK
-// Doc: relation to Roster (tables are linked only by matching the leagueName string), so
-// Doc: cleanup is manual — done in a transaction alongside the league delete so the two
-// Doc: can't partially apply.
+// Doc: Deletes a league with every roster and join request associated with it. Neither is a Prisma FK
+// Doc: relation (the tables are linked only by matching franchise, season and leagueName), so cleanup
+// Doc: is manual: all three deletes run in one transaction so they can't partially apply (#163).
 // Doc: Args: leagueName, franchise, season - the league's key (#116)
-// Doc: Returns: Promise<{ league: League; deletedRosters: number } | null> - The deleted league + roster count, or null if the league doesn't exist
+// Doc: Returns: Promise<{ league, deletedRosters, deletedJoinRequests } | null> - The deleted league and counts, or null if the league doesn't exist
 export const deleteLeague = async (leagueName: string, franchise: string, season: number) => {
     logger.debug('League.Service.ts: deleteLeague() - deleting league and its rosters', {leagueName, franchise, season});
 
     const existing = await getLeague(leagueName, franchise, season);
     if (!existing) return null;
 
-    const [{ count: deletedRosters }, league] = await prisma.$transaction([
+    const [{ count: deletedRosters }, { count: deletedJoinRequests }, league] = await prisma.$transaction([
         prisma.roster.deleteMany({ where: { leagueName, franchise, season } }),
+        prisma.leagueJoinRequest.deleteMany({ where: { leagueName, franchise, season } }),
         prisma.league.delete({ where: { id: existing.id } }),
     ]);
 
-    logger.info('League.Service.ts: deleteLeague() - league and rosters deleted', {leagueName, deletedRosters});
-    return { league, deletedRosters };
+    logger.info('League.Service.ts: deleteLeague() - league, rosters and join requests deleted', {leagueName, franchise, season, deletedRosters, deletedJoinRequests});
+    return { league, deletedRosters, deletedJoinRequests };
 };
 
 // Doc: Queries the database for all leagues where the user is a member.

@@ -9,7 +9,7 @@ import { getSeasonRecord, getSurveyWindow } from '../services/activeSeasons.serv
 import {
     AuthRequest,
     WeeklyUpdateBody, WeeklySurveyBody, AddUserToLeagueBody, RemoveUserFromLeagueBody,
-    GetRostersByLeagueBody, OpenFanSurveyBody, SubmitFanSurveyBody, ComputeFanSurveyBody,
+    GetRostersByLeagueBody, DeleteLeagueBody, OpenFanSurveyBody, SubmitFanSurveyBody, ComputeFanSurveyBody,
     SubmitSeasonFinaleBody, IncreaseLeagueSizeBody, RequestToJoinLeagueBody, JoinRequestIdBody,
     AssignQueensBody,
 } from '../types/api-types';
@@ -149,6 +149,29 @@ export const removeUserFromLeague = async (req: AuthRequest<RemoveUserFromLeague
         if (code === 'NOT_A_MEMBER') return res.status(404).json({Error: `${email} is not a member of ${leagueName}`});
         logger.error('LeagueOps.Controller.ts: removeUserFromLeague() - unexpected error', {email, leagueName, error});
         return res.status(500).json({Error: 'Unable to remove user from league'});
+    }
+};
+
+// Doc: Deletes a league for its owner (#163), with every roster and join request in it. The caller comes from the JWT.
+// Doc: Body: {leagueName, franchise, season}
+// Doc: Route: POST /leagueOps/deleteLeague
+// Doc: Returns: 200 {deletedRosters, deletedJoinRequests}; 400 missing fields; 403 not the owner; 404 league not found;
+// Doc: 409 the season isn't UPCOMING or ACTIVE
+export const deleteLeague = async (req: AuthRequest<DeleteLeagueBody>, res: Response) => {
+    const key = readLeagueKey(req.body);
+    if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
+    const requestingEmail = req.user!.email;
+    try {
+        const result = await leagueOpsService.deleteLeagueAsOwner(requestingEmail, key);
+        logger.info('LeagueOps.Controller.ts: deleteLeague() - league deleted by owner', {...key, ...result});
+        return res.status(200).json(result);
+    } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'LEAGUE_NOT_FOUND') return res.status(404).json({ Error: 'League not found' });
+        if (code === 'NOT_OWNER') return res.status(403).json({ Error: 'Only the league owner can delete the league' });
+        if (code === 'SEASON_NOT_OPEN') return res.status(409).json({ Error: 'A league can only be deleted while its season is upcoming or active' });
+        logger.error('LeagueOps.Controller.ts: deleteLeague() - unexpected error', {...key, error});
+        return res.status(500).json({ Error: 'Unable to delete league' });
     }
 };
 
@@ -615,7 +638,9 @@ export const getPendingJoinRequests = async (req: AuthRequest, res: Response) =>
     }
 };
 
-// Doc: Increases the maxPlayers cap for a league. Only the league owner may call this.
+// Doc: Changes the maxPlayers cap for a league, up or down (#158). Only the league owner may call this.
+// Doc: newMaxPlayers must be a whole number no lower than the current member count; the current max is accepted as is.
+// Doc: The route keeps its increaseLeagueSize name because the iOS app calls it.
 // Doc: Args: req (Request) - body containing {leagueName, franchise, season, newMaxPlayers}, res (Response)
 // Doc: Route: POST /leagueOps/increaseLeagueSize
 export const increaseLeagueSize = async (req: AuthRequest<IncreaseLeagueSizeBody>, res: Response) => {
@@ -638,18 +663,23 @@ export const increaseLeagueSize = async (req: AuthRequest<IncreaseLeagueSizeBody
         }
         if (league.owner !== requestingEmail) {
             logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - requester is not the owner', { requestingEmail, owner: league.owner });
-            return res.status(403).json({ Error: 'Only the league owner can increase league size' });
+            return res.status(403).json({ Error: 'Only the league owner can change the league size' });
         }
-        if (Number(newMaxPlayers) <= league.maxPlayers) {
-            logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - new size not greater than current', { current: league.maxPlayers, requested: newMaxPlayers });
-            return res.status(400).json({ Error: `New size must be greater than the current limit of ${league.maxPlayers}` });
+        const requested = Number(newMaxPlayers);
+        const memberCount = league.users.length;
+        if (!Number.isInteger(requested) || requested < 1) {
+            return res.status(400).json({ Error: 'New size must be a whole number of at least 1' });
         }
-        const result = await leagueOpsService.increaseLeagueSize(league.id, Number(newMaxPlayers));
+        if (requested < memberCount) {
+            logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - new size below the member count', { memberCount, requested });
+            return res.status(400).json({ Error: `New size can't be lower than the ${memberCount} member${memberCount === 1 ? '' : 's'} already in the league` });
+        }
+        const result = await leagueOpsService.increaseLeagueSize(league.id, requested);
         logger.info('LeagueOps.Controller.ts: increaseLeagueSize() - updated successfully', { leagueName, newMaxPlayers });
         return res.status(200).json(result);
     } catch (error) {
         logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - unexpected error', { error });
-        return res.status(500).json({ Error: 'Error increasing league size' });
+        return res.status(500).json({ Error: 'Error changing league size' });
     }
 };
 

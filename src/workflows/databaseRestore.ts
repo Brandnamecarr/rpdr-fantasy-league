@@ -1,6 +1,6 @@
 // Doc: DatabaseRestore downloads a specific database backup from S3 (as uploaded by the DatabaseBackup
 // Doc: workflow) and restores it, wiping all tables first. `id` is the contract with the frontend
-// Doc: (WorkflowsTab.tsx's hardcoded WORKFLOWS list) — keep it in sync if either side changes. Requires
+// Doc: (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) — keep it in sync if either side changes. Requires
 // Doc: `input` (see DatabaseRestoreInput in types/domain-types.ts) passed through POST /admin/workflows/execute
 // Doc: — the frontend populates the choice of `date` from GET /admin/backups.
 import logger from '../util/logger/LoggerImpl';
@@ -35,6 +35,7 @@ async function restoreDatabase(input?: WorkflowInput): Promise<string> {
 export const databaseRestore: WorkflowDefinition = {
     id: 'database-restore',
     name: 'Database Restore',
+    inputFields: ['date'],
     steps: [
         { name: 'DatabaseRestore-L1-Restore', run: restoreDatabase },
     ],

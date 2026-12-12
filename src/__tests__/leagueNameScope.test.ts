@@ -14,6 +14,7 @@ jest.mock('../db/prisma.client', () => ({
         league: { findFirst: jest.fn(), delete: jest.fn() },
         roster: { findMany: jest.fn(), deleteMany: jest.fn() },
         rosterHistory: { findMany: jest.fn() },
+        leagueJoinRequest: { deleteMany: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
@@ -28,6 +29,7 @@ const db = prisma as unknown as {
     league: Record<'findFirst' | 'delete', M>;
     roster: Record<'findMany' | 'deleteMany', M>;
     rosterHistory: { findMany: M };
+    leagueJoinRequest: { deleteMany: M };
 };
 
 const OWNER = 'OWNER@X.COM';
@@ -95,6 +97,7 @@ describe('routes that find a league by name require franchise and season (#116)'
         db.league.findFirst.mockResolvedValue(league);
         db.$transaction.mockImplementation(async (ops: unknown[]) => Promise.all(ops));
         db.roster.deleteMany.mockResolvedValue({ count: 2 });
+        db.leagueJoinRequest.deleteMany.mockResolvedValue({ count: 1 });
         db.league.delete.mockResolvedValue(league);
         const res = mockRes();
 
@@ -102,6 +105,7 @@ describe('routes that find a league by name require franchise and season (#116)'
 
         expect(db.league.findFirst).toHaveBeenCalledWith({ where: KEY });
         expect(db.roster.deleteMany).toHaveBeenCalledWith({ where: KEY });
+        expect(db.leagueJoinRequest.deleteMany).toHaveBeenCalledWith({ where: KEY });
         expect(db.league.delete).toHaveBeenCalledWith({ where: { id: 4 } });
         expect(res.status).toHaveBeenCalledWith(200);
     });

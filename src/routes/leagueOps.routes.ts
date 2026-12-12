@@ -25,11 +25,13 @@ router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
 router.post('/addUserToLeague', leagueOpsController.addUserToLeague);
 // Doc: POST /leagueOps/removeUserFromLeague - League owner only: removes a member and deletes their roster (body: {email, leagueName, franchise, season})
 router.post('/removeUserFromLeague', leagueOpsController.removeUserFromLeague);
+// Doc: POST /leagueOps/deleteLeague - League owner only, season UPCOMING or ACTIVE: deletes the league with its rosters and join requests (body: {leagueName, franchise, season}) (#163)
+router.post('/deleteLeague', leagueOpsController.deleteLeague);
 // Doc: PUT /leagueOps/assignQueens - League owner only, Manual leagues: replaces a member's queens and keeps their points (body: {leagueName, franchise, season, username, queens})
 router.put('/assignQueens', leagueOpsController.assignQueens);
 // Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {leagueName, franchise, season})
 router.post("/getAllLeagueRosters", leagueOpsController.getAllRostersByLeague);
-// Doc: POST /leagueOps/increaseLeagueSize - Increases the maxPlayers cap for a league (body: {leagueName, franchise, season, newMaxPlayers})
+// Doc: POST /leagueOps/increaseLeagueSize - Owner only: sets the maxPlayers cap, up or down but not below the member count (#158) (body: {leagueName, franchise, season, newMaxPlayers})
 router.post("/increaseLeagueSize", leagueOpsController.increaseLeagueSize);
 // Doc: GET /leagueOps/getOpenSurveys - Returns currently-open surveys for the authenticated user's franchise/seasons
 router.get("/getOpenSurveys", leagueOpsController.getOpenSurveys);

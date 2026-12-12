@@ -102,9 +102,9 @@ export const endAdminSession = (_req: Request, res: Response) => {
     return res.status(200).json({ status: 'Admin session ended' });
 };
 
-// Doc: Deletes a league and cleans up any rosters associated with it. There is no user-facing
-// Doc: button for this (destructive, irreversible) — it's meant to be called directly by
-// Doc: whoever holds the admin key.
+// Doc: Deletes a league with its rosters and join requests, in any season. Owners have their own route,
+// Doc: POST /leagueOps/deleteLeague, limited to UPCOMING and ACTIVE seasons (#163); this one is called
+// Doc: directly by whoever holds the admin key (no admin-panel UI).
 // Doc: Body: { leagueName, franchise, season } (#116: names are unique per franchise and season)
 // Doc: Route: POST /admin/deleteLeague
 export const deleteLeague = async (req: Request, res: Response) => {
@@ -119,7 +119,7 @@ export const deleteLeague = async (req: Request, res: Response) => {
             return res.status(404).json({ Error: `League '${leagueName}' not found` });
         }
         logger.info('Admin.Controller.ts: deleteLeague() - league deleted', { leagueName, deletedRosters: result.deletedRosters });
-        return res.status(200).json({ message: `League '${leagueName}' deleted`, deletedRosters: result.deletedRosters });
+        return res.status(200).json({ message: `League '${leagueName}' deleted`, deletedRosters: result.deletedRosters, deletedJoinRequests: result.deletedJoinRequests });
     } catch (error) {
         logger.error('Admin.Controller.ts: deleteLeague() - failed', { error, leagueName });
         return res.status(500).json({ Error: 'Failed to delete league' });
@@ -381,6 +381,13 @@ export const endOfSeasonUpdate = async (req: Request, res: Response) => {
         logger.error('Admin.Controller.ts: endOfSeasonUpdate() - unexpected error', { error });
         return res.status(500).json({ Error: 'Error applying end of season update' });
     }
+};
+
+// Doc: Lists every registered workflow: { id, name, stepNames, requiresInput, inputFields }[] (#127).
+// Doc: The admin panel's Workflows tab builds its list from this instead of a hardcoded copy.
+// Doc: Route: GET /admin/workflows  (protected by protectAdmin)
+export const listWorkflows = (_req: Request, res: Response) => {
+    return res.status(200).json(workflowService.listWorkflows());
 };
 
 // Doc: Starts a workflow's steps executing in the background and returns an execution id the

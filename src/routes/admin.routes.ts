@@ -44,6 +44,7 @@ router.get('/tables',              protectAdmin, adminController.getAdminTableNa
 router.get('/tables/:table',       protectAdmin, adminController.getAdminTableRecords);
 
 // Workflows
+router.get('/workflows',                     protectAdmin, adminController.listWorkflows);
 router.post('/workflows/execute',            protectAdmin, adminController.executeWorkflow);
 router.get('/workflows/status/:executionId', protectAdmin, adminController.getWorkflowStatus);
 
