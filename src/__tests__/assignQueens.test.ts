@@ -61,7 +61,7 @@ const call = async (caller: string, body: Record<string, unknown>) => {
 };
 
 const body = (overrides: Record<string, unknown> = {}) =>
-    ({ leagueName: 'Werk Room', username: MEMBER, queens: ['Shea', 'Bob'], ...overrides });
+    ({ leagueName: 'Werk Room', franchise: 'USA', season: 19, username: MEMBER, queens: ['Shea', 'Bob'], ...overrides });
 
 let order: string[];
 beforeEach(() => {
@@ -69,7 +69,7 @@ beforeEach(() => {
     order = [];
     db.$transaction.mockImplementation(async (arg: unknown) =>
         Array.isArray(arg) ? Promise.all(arg) : (arg as (tx: unknown) => Promise<unknown>)(prisma));
-    db.league.findUnique.mockResolvedValue(league);
+    db.league.findFirst.mockResolvedValue(league);
     db.queen.findMany.mockResolvedValue([{ name: 'Shea' }, { name: 'Bob' }]);
     db.$queryRaw.mockImplementation(async () => { order.push('lock'); return [{ id: 1 }]; });
     // First call: the member's roster. Second call: the conflict lookup (none by default).
@@ -90,7 +90,7 @@ describe('PUT /leagueOps/assignQueens', () => {
     });
 
     it('returns 400 for an OPEN league', async () => {
-        db.league.findUnique.mockResolvedValue({ ...league, queenSelectionMode: 'OPEN' });
+        db.league.findFirst.mockResolvedValue({ ...league, queenSelectionMode: 'OPEN' });
         const res = await call(OWNER, body());
 
         expect(res.status).toHaveBeenCalledWith(400);
@@ -105,7 +105,7 @@ describe('PUT /leagueOps/assignQueens', () => {
         expect(res.status).toHaveBeenCalledWith(409);
         expect(db.roster.update).not.toHaveBeenCalled();
         const conflictWhere = db.roster.findFirst.mock.calls[1][0].where;
-        expect(conflictWhere).toMatchObject({ leagueName: 'Werk Room', recordId: { not: 2 }, queens: { hasSome: ['Shea'] } });
+        expect(conflictWhere).toMatchObject({ leagueName: 'Werk Room', franchise: 'USA', season: 19, recordId: { not: 2 }, queens: { hasSome: ['Shea'] } });
     });
 
     it('locks the league row before checking for conflicts', async () => {
@@ -124,7 +124,7 @@ describe('PUT /leagueOps/assignQueens', () => {
     });
 
     it('returns 404 when the league does not exist', async () => {
-        db.league.findUnique.mockResolvedValue(null);
+        db.league.findFirst.mockResolvedValue(null);
         const res = await call(OWNER, body());
 
         expect(res.status).toHaveBeenCalledWith(404);
@@ -145,18 +145,20 @@ describe('PUT /leagueOps/assignQueens', () => {
         ['queens has duplicates', { queens: ['Shea', 'Shea'] }],
         ['username is missing', { username: undefined }],
         ['a queen name is empty', { queens: [''] }],
+        ['franchise is missing', { franchise: undefined }],
+        ['season is missing', { season: undefined }],
     ])('returns 400 for a bad body (%s)', async (_label, overrides) => {
         const res = await call(OWNER, body(overrides));
 
         expect(res.status).toHaveBeenCalledWith(400);
-        expect(db.league.findUnique).not.toHaveBeenCalled();
+        expect(db.league.findFirst).not.toHaveBeenCalled();
     });
 
     it('normalizes the caller and member emails', async () => {
         const res = await call('owner@x.com', body({ username: 'member@x.com' }));
 
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.roster.findFirst.mock.calls[0][0].where).toEqual({ leagueName: 'Werk Room', username: MEMBER });
+        expect(db.roster.findFirst.mock.calls[0][0].where).toEqual({ leagueName: 'Werk Room', franchise: 'USA', season: 19, username: MEMBER });
     });
 
     it('replaces only the queens and keeps the points', async () => {

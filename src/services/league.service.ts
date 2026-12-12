@@ -92,17 +92,17 @@ export const createLeague = async (leaguename: string, rawOwner: string, rawUser
 // Doc: relation to Roster (tables are linked only by matching the leagueName string), so
 // Doc: cleanup is manual — done in a transaction alongside the league delete so the two
 // Doc: can't partially apply.
-// Doc: Args: leagueName (string) - The league's unique name
+// Doc: Args: leagueName, franchise, season - the league's key (#116)
 // Doc: Returns: Promise<{ league: League; deletedRosters: number } | null> - The deleted league + roster count, or null if the league doesn't exist
-export const deleteLeague = async (leagueName: string) => {
-    logger.debug('League.Service.ts: deleteLeague() - deleting league and its rosters', {leagueName});
+export const deleteLeague = async (leagueName: string, franchise: string, season: number) => {
+    logger.debug('League.Service.ts: deleteLeague() - deleting league and its rosters', {leagueName, franchise, season});
 
-    const existing = await prisma.league.findUnique({ where: { leagueName } });
+    const existing = await getLeague(leagueName, franchise, season);
     if (!existing) return null;
 
     const [{ count: deletedRosters }, league] = await prisma.$transaction([
-        prisma.roster.deleteMany({ where: { leagueName } }),
-        prisma.league.delete({ where: { leagueName } }),
+        prisma.roster.deleteMany({ where: { leagueName, franchise, season } }),
+        prisma.league.delete({ where: { id: existing.id } }),
     ]);
 
     logger.info('League.Service.ts: deleteLeague() - league and rosters deleted', {leagueName, deletedRosters});

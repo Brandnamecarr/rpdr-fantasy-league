@@ -9,15 +9,15 @@ Only two real Prisma relations exist: `User → Membership` and `FanSurvey → F
 | Joins on | Tables |
 |---|---|
 | `(franchise, season)` | nearly everything: `ActiveSeasons`, `Queen`, `League`, `Roster`, `Bracket`, `FanSurvey`, `EpisodeResult`, `SeasonFinaleResponse` |
-| `leagueName` | `League` ↔ `Roster` ↔ `LeagueJoinRequest` |
+| `(franchise, season, leagueName)` | `League` ↔ `Roster` ↔ `LeagueJoinRequest` (and `LeagueHistory` ↔ `RosterHistory`) |
 | user **email** (trimmed and uppercased by `normalizeEmail()`) | `League.owner`, `League.users[]`, `Roster.username`, `Notification.source/destination`, `*.submittedBy`, `LeagueJoinRequest.requester` |
 | queen **name** | `Roster.queens[]`, `Bracket.queens[]`, `EpisodeResult.*[]`, survey vote fields |
 
 Consequences:
 - Renaming a queen or changing a user's email **won't** cascade. Every array and string reference keeps the old value.
 - League membership is `League.users: String[]` rather than a join table. To count a user's leagues, query `OR: [{ owner: email }, { users: { has: email } }]` (see `isOverFreeLeagueLimit` in `subscription.service.ts`, unused while subscriptions are shelved).
-- `League.leagueName` is **globally unique** across every franchise and season, not just within one season.
-- `Roster` has no unique constraint. Code has to check that a user isn't already in a league before adding them.
+- `League` is unique on `(franchise, season, leagueName)` (#116). The same name can be used in another franchise or season, so a name alone doesn't identify a league. Archiving a season moves its leagues to `LeagueHistory`; that never mattered for names before #116 either, since the live row is deleted.
+- `Roster` is unique on `(franchise, season, leagueName, username)`: one team per user per league (#118). Roster inserts map the violation (Prisma `P2002`) to 409.
 
 ## Tables by area
 

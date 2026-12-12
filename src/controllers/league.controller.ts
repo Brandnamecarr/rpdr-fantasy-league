@@ -7,6 +7,7 @@ import { AuthRequest, CreateLeagueInput } from "../types/api-types";
 import { QueenSelectionMode } from "@prisma/client";
 import { isQueensAbsentOrEmpty, validateRegistrationQueens } from "../services/leagueOps.service";
 import { normalizeEmail } from "../util/email/normalizeEmail";
+import { readLeagueKey, LEAGUE_KEY_REQUIRED, isUniqueViolation } from "../util/league/leagueKey";
 
 // Doc: Retrieves a specific league record by league name, franchise, and season.
 // Doc: Args: req (Request) - Express request object with body containing {leagueName: string, franchise: string, season: number}, res (Response) - Express response object
@@ -14,8 +15,10 @@ import { normalizeEmail } from "../util/email/normalizeEmail";
 export const getLeague = async (req: Request, res: Response) => {
     const {leagueName, franchise, season} = req.body;
     logger.debug('League.Controller.ts: getLeague() with param: ', {leagueName: leagueName, franchise: franchise, season: season});
+    const key = readLeagueKey(req.body);
+    if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
     try {
-        const leagueRecord = await leagueService.getLeague(leagueName, franchise, season);
+        const leagueRecord = await leagueService.getLeague(key.leagueName, key.franchise, key.season);
         if(!leagueRecord) {
             logger.error('League.Controller.ts: did not get any records back');
             return res.status(404).json({Error: `Did not find any leagues with name ${leagueName}`});
@@ -112,6 +115,10 @@ export const createLeague = async (req: AuthRequest<CreateLeagueInput>, res: Res
         logger.debug('Created league: ', {league: league});
         res.status(201).json(league);
     } catch (error) {
+        if (isUniqueViolation(error)) {
+            // Doc: League names are unique per franchise and season (#116).
+            return res.status(409).json({ Error: `A league named ${leagueName} already exists for this season` });
+        }
         logger.error('League.Controller.ts: Error creating league: ', {error: error});
         res.status(500).json({Error: 'Error creating league'});
     }

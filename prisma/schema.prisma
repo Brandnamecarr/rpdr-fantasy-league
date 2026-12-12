@@ -32,7 +32,8 @@ model Membership {
 
 model League {
   id               Int      @id @default(autoincrement())
-  leagueName       String   @unique
+  // Doc: Unique per franchise and season, not globally (#116): see @@unique below.
+  leagueName       String
   franchise        String @default("USA")
   season           Int    @default(18)
   owner            String
@@ -41,6 +42,8 @@ model League {
   createdAt        DateTime @default(now())
   maxQueensPerTeam Int      @default(3)
   queenSelectionMode QueenSelectionMode @default(OPEN)
+
+  @@unique([franchise, season, leagueName])
 }
 
 model Roster {
@@ -53,6 +56,9 @@ model Roster {
   queens        String[]
   currentPoints Int
   pointUpdates  Int[]
+
+  // Doc: One team per user per league (#118). Leagues are keyed by franchise+season+name (#116).
+  @@unique([franchise, season, leagueName, username])
 }
 
 model LeagueHistory {

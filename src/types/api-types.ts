@@ -106,13 +106,24 @@ export interface RemoveUserFromLeagueBody {
 // Doc: comes from the JWT, never from this body. username is the member whose queens are replaced.
 export interface AssignQueensBody {
     leagueName: string;
+    franchise: string;
+    season: number;
     username: string;
     queens: string[];
 }
 
-// Doc: Request body for POST /leagueOps/rosters/league (getAllRostersByLeague).
+// Doc: Request body for POST /leagueOps/getAllLeagueRosters (getAllRostersByLeague).
 export interface GetRostersByLeagueBody {
     leagueName: string;
+    franchise: string;
+    season: number;
+}
+
+// Doc: Request body for POST /admin/deleteLeague.
+export interface DeleteLeagueBody {
+    leagueName: string;
+    franchise: string;
+    season: number;
 }
 
 // Doc: Request body for POST /leagueOps/openFanSurvey. startDate/endDate arrive as ISO strings

@@ -25,9 +25,9 @@ router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
 router.post('/addUserToLeague', leagueOpsController.addUserToLeague);
 // Doc: POST /leagueOps/removeUserFromLeague - League owner only: removes a member and deletes their roster (body: {email, leagueName, franchise, season})
 router.post('/removeUserFromLeague', leagueOpsController.removeUserFromLeague);
-// Doc: PUT /leagueOps/assignQueens - League owner only, Manual leagues: replaces a member's queens and keeps their points (body: {leagueName, username, queens})
+// Doc: PUT /leagueOps/assignQueens - League owner only, Manual leagues: replaces a member's queens and keeps their points (body: {leagueName, franchise, season, username, queens})
 router.put('/assignQueens', leagueOpsController.assignQueens);
-// Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {email, token, leagueName})
+// Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {leagueName, franchise, season})
 router.post("/getAllLeagueRosters", leagueOpsController.getAllRostersByLeague);
 // Doc: POST /leagueOps/increaseLeagueSize - Increases the maxPlayers cap for a league (body: {leagueName, franchise, season, newMaxPlayers})
 router.post("/increaseLeagueSize", leagueOpsController.increaseLeagueSize);

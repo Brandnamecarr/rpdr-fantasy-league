@@ -71,7 +71,7 @@ describe('POST /leagueOps/removeUserFromLeague', () => {
         expect(res.json).toHaveBeenCalledWith({ email: MEMBER, deletedRosters: 1 });
         expect(db.$transaction).toHaveBeenCalledTimes(1);
         expect(db.league.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { users: [OWNER] } });
-        expect(db.roster.deleteMany).toHaveBeenCalledWith({ where: { leagueName: 'Werk Room', username: MEMBER } });
+        expect(db.roster.deleteMany).toHaveBeenCalledWith({ where: { leagueName: 'Werk Room', franchise: 'USA', season: 19, username: MEMBER } });
         expect(committed).toBe(true);
     });
 

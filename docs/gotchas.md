@@ -10,9 +10,8 @@
 
 ## Data
 
-- **`League.leagueName` is globally unique**, not per season, so two seasons can't both have a league called "Werk Room".
+- **A league is identified by `(franchise, season, leagueName)`**, not by name alone (#116): the same name can exist in another season. Every lookup of a league, its rosters or its join requests must filter by all three (or by `League.id`). Routes that find a league by name use `readLeagueKey()` (`src/util/league/leagueKey.ts`) and return 400 without all three.
 - There are no foreign keys between leagues, rosters, queens and users; they're joined by strings. Renaming a queen or user doesn't cascade. See [data-model.md](data-model.md).
-- `Roster` has no unique `(leagueName, username)` constraint, so code has to check membership before inserting. `addUserToLeague` and the join-request approval do this check inside a transaction.
 - **Archiving a season (setting it `INACTIVE`) can't be undone** and deletes that season's fan surveys for good.
 - The Prisma enum `ActivityStatus` includes `UPCOMING`; the web's copy doesn't.
 
