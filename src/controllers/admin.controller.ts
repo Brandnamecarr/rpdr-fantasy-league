@@ -10,6 +10,7 @@ import * as adminService from '../services/admin.service';
 import { generateToken, ADMIN_EMAILS, generateAdminSessionToken, isValidAdminKey } from '../util/credentials/TokenManager';
 import { ADMIN_SESSION_COOKIE, ADMIN_SESSION_MAX_AGE_MS, authCookieOptions } from '../util/credentials/authCookies';
 import { normalizeEmail } from '../util/email/normalizeEmail';
+import { readLeagueKey, LEAGUE_KEY_REQUIRED } from '../util/league/leagueKey';
 import { RestoreDatabaseBody, RestoreFromBackupBody } from '../types/api-types';
 
 // Doc: Parses a date query param — matches the convention in activeSeasons.controller.ts (accepts MM-DD-YYYY).
@@ -104,15 +105,16 @@ export const endAdminSession = (_req: Request, res: Response) => {
 // Doc: Deletes a league and cleans up any rosters associated with it. There is no user-facing
 // Doc: button for this (destructive, irreversible) — it's meant to be called directly by
 // Doc: whoever holds the admin key.
-// Doc: Body: { leagueName: string }
+// Doc: Body: { leagueName, franchise, season } (#116: names are unique per franchise and season)
 // Doc: Route: POST /admin/deleteLeague
 export const deleteLeague = async (req: Request, res: Response) => {
-    const { leagueName } = req.body;
-    if (!leagueName) {
-        return res.status(400).json({ Error: 'leagueName is required' });
+    const key = readLeagueKey(req.body);
+    if (!key) {
+        return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
     }
+    const { leagueName } = key;
     try {
-        const result = await leagueService.deleteLeague(leagueName);
+        const result = await leagueService.deleteLeague(key.leagueName, key.franchise, key.season);
         if (!result) {
             return res.status(404).json({ Error: `League '${leagueName}' not found` });
         }

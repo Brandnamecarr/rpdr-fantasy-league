@@ -14,6 +14,7 @@ import {
     AssignQueensBody,
 } from '../types/api-types';
 import { CaughtError } from '../types/domain-types';
+import { readLeagueKey, LEAGUE_KEY_REQUIRED, isUniqueViolation } from '../util/league/leagueKey';
 
 import {League, User, Roster} from '@prisma/client';
 
@@ -70,8 +71,10 @@ export const addUserToLeague = async (req: AuthRequest<AddUserToLeagueBody>, res
     const {teamName, leagueName, queens, franchise, season} = req.body;
     const username = req.user!.email;
     logger.debug('LeagueOps.Controller.ts: addUserToLeague() called with: ', {username, teamName, leagueName, franchise, season});
+    const key = readLeagueKey(req.body);
+    if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
     try {
-        const result = await leagueService.getLeague(leagueName, franchise, season);
+        const result = await leagueService.getLeague(key.leagueName, key.franchise, key.season);
         if(!result) {
             return res.status(404).json({
                 "Error": "League not found in database"
@@ -101,6 +104,9 @@ export const addUserToLeague = async (req: AuthRequest<AddUserToLeagueBody>, res
         }
         res.status(201).json(resp);
     } catch(error) {
+        if (isUniqueViolation(error)) {
+            return res.status(409).json({ Error: 'You already have a team in this league' });
+        }
         logger.error('LeagueOps.Controller.ts: error in addUserToLeague(): ', {error});
         res.status(500).json({Error: 'User unable to add to league'});
     }
@@ -115,11 +121,12 @@ export const removeUserFromLeague = async (req: AuthRequest<RemoveUserFromLeague
     const {email, leagueName, franchise, season} = req.body;
     const requestingEmail = req.user!.email;
     logger.info('LeagueOps.Controller.ts: removeUserFromLeague() - request received', {email, leagueName, franchise, season, requestingEmail});
-    if (!email || !leagueName || !franchise || season == null) {
+    const key = readLeagueKey(req.body);
+    if (!email || !key) {
         return res.status(400).json({Error: 'email, leagueName, franchise and season are required'});
     }
     try {
-        const league = await leagueService.getLeague(leagueName, franchise, Number(season));
+        const league = await leagueService.getLeague(key.leagueName, key.franchise, key.season);
         if(!league) {
             logger.error('LeagueOps.Controller.ts: removeUserFromLeague() - league not found', {leagueName, franchise, season});
             return res.status(404).json({Error: 'League not found in database'});
@@ -138,7 +145,7 @@ export const removeUserFromLeague = async (req: AuthRequest<RemoveUserFromLeague
 };
 
 // Doc: Replaces a member's queens in a Manual league. Only the league owner may call it; the caller comes from the JWT.
-// Doc: Body: {leagueName, username, queens} — queens is the full new list of distinct names ([] clears the roster)
+// Doc: Body: {leagueName, franchise, season, username, queens} — queens is the full new list of distinct names ([] clears the roster)
 // Doc: Route: PUT /leagueOps/assignQueens
 // Doc: Returns: 200 updated Roster; 400 bad body, OPEN league or unknown queen; 403 not the owner; 404 league or roster not found; 409 a queen is on another team
 export const assignQueens = async (req: AuthRequest<AssignQueensBody>, res: Response) => {
@@ -146,17 +153,18 @@ export const assignQueens = async (req: AuthRequest<AssignQueensBody>, res: Resp
     const requestingEmail = req.user!.email;
     logger.info('LeagueOps.Controller.ts: assignQueens() - request received', {leagueName, username, requestingEmail});
 
-    const validBody = typeof leagueName === 'string' && leagueName.trim() !== ''
+    const key = readLeagueKey(req.body);
+    const validBody = key !== null
         && typeof username === 'string' && username.trim() !== ''
         && Array.isArray(queens)
         && queens.every(q => typeof q === 'string' && q.trim() !== '')
         && new Set(queens).size === queens.length;
-    if (!validBody) {
-        return res.status(400).json({ Error: 'leagueName, username and queens (a list of distinct queen names) are required' });
+    if (!validBody || !key || !username || !queens) {
+        return res.status(400).json({ Error: 'leagueName, franchise, season, username and queens (a list of distinct queen names) are required' });
     }
 
     try {
-        const roster = await leagueOpsService.assignQueens(requestingEmail, leagueName, username, queens);
+        const roster = await leagueOpsService.assignQueens(requestingEmail, key, username, queens);
         logger.info('LeagueOps.Controller.ts: assignQueens() - completed successfully', {leagueName, username, queenCount: queens.length});
         return res.status(200).json(roster);
     } catch (error) {
@@ -173,13 +181,15 @@ export const assignQueens = async (req: AuthRequest<AssignQueensBody>, res: Resp
 };
 
 // Doc: Retrieves all team rosters for a specific league.
-// Doc: Args: req (Request) - Express request object with body containing {email: string, token: string, leagueName: string}, res (Response) - Express response object
-// Doc: Route: Likely GET /league-ops/rosters/league or POST /league-ops/rosters/league
+// Doc: Body: {leagueName, franchise, season} (#116: the same name can exist in another season). 400 without all three.
+// Doc: Route: POST /leagueOps/getAllLeagueRosters
 export const getAllRostersByLeague = async (req: Request<unknown, unknown, GetRostersByLeagueBody>, res: Response) => {
-    const { leagueName } = req.body;
-    logger.debug('LeagueOps.Controller.ts: Finding roster for league: ', {leagueName});
+    const key = readLeagueKey(req.body);
+    if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
+    const { leagueName } = key;
+    logger.debug('LeagueOps.Controller.ts: Finding roster for league: ', {...key});
     try {
-        const result = await leagueOpsService.getAllRostersByLeague(leagueName);
+        const result = await leagueOpsService.getAllRostersByLeague(key.leagueName, key.franchise, key.season);
         if(!result) {
             logger.debug(`LeagueOps.Controller.ts: No rosters found for league ${leagueName}`);
             return res.status(404).json({Error: `No rosters found for league ${leagueName}`});
@@ -469,9 +479,11 @@ export const requestToJoinLeague = async (req: AuthRequest<RequestToJoinLeagueBo
     const { leagueName, franchise, season, teamName, queens } = req.body;
     const requestingEmail = req.user!.email;
     logger.info('LeagueOps.Controller.ts: requestToJoinLeague() - request received', { leagueName, franchise, season, requestingEmail });
+    const key = readLeagueKey(req.body);
+    if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
 
     try {
-        const league = await leagueService.getLeague(leagueName, franchise, Number(season));
+        const league = await leagueService.getLeague(key.leagueName, key.franchise, key.season);
         if (!league) {
             logger.error('LeagueOps.Controller.ts: requestToJoinLeague() - league not found', { leagueName, franchise, season });
             return res.status(404).json({ Error: 'League not found in database' });
@@ -529,6 +541,9 @@ export const approveJoinRequest = async (req: AuthRequest<JoinRequestIdBody>, re
         }
         if (err?.message === 'REQUEST_NOT_PENDING') {
             return res.status(409).json({ Error: 'This request has already been resolved' });
+        }
+        if (isUniqueViolation(error)) {
+            return res.status(409).json({ Error: 'The requester already has a team in this league' });
         }
         if (err?.message === 'INVALID_QUEENS') {
             return res.status(400).json({ Error: "This request's queens don't match the league's queen count, so it can't be approved" });
@@ -596,7 +611,8 @@ export const increaseLeagueSize = async (req: AuthRequest<IncreaseLeagueSizeBody
     const { leagueName, franchise, season, newMaxPlayers } = req.body;
     const requestingEmail = req.user!.email;
 
-    if (!leagueName || !franchise || !season || newMaxPlayers == null) {
+    const key = readLeagueKey(req.body);
+    if (!key || newMaxPlayers == null) {
         logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - missing required fields');
         return res.status(400).json({ Error: 'leagueName, franchise, season, and newMaxPlayers are required' });
     }
@@ -604,9 +620,9 @@ export const increaseLeagueSize = async (req: AuthRequest<IncreaseLeagueSizeBody
     logger.info('LeagueOps.Controller.ts: increaseLeagueSize() - request received', { leagueName, newMaxPlayers, requestingEmail });
 
     try {
-        const league = await leagueService.getLeague(leagueName, franchise, Number(season));
+        const league = await leagueService.getLeague(key.leagueName, key.franchise, key.season);
         if (!league) {
-            logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - league not found', { leagueName });
+            logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - league not found', { leagueName, franchise, season });
             return res.status(404).json({ Error: 'League not found' });
         }
         if (league.owner !== requestingEmail) {
@@ -617,7 +633,7 @@ export const increaseLeagueSize = async (req: AuthRequest<IncreaseLeagueSizeBody
             logger.error('LeagueOps.Controller.ts: increaseLeagueSize() - new size not greater than current', { current: league.maxPlayers, requested: newMaxPlayers });
             return res.status(400).json({ Error: `New size must be greater than the current limit of ${league.maxPlayers}` });
         }
-        const result = await leagueOpsService.increaseLeagueSize(leagueName, Number(newMaxPlayers));
+        const result = await leagueOpsService.increaseLeagueSize(league.id, Number(newMaxPlayers));
         logger.info('LeagueOps.Controller.ts: increaseLeagueSize() - updated successfully', { leagueName, newMaxPlayers });
         return res.status(200).json(result);
     } catch (error) {

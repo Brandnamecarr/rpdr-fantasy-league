@@ -9,6 +9,7 @@ import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./quee
 import * as notificationService from "./notification.service";
 import {League, Roster, User, BracketName, Prisma} from '@prisma/client';
 import { TalliedEpisodeSurvey } from '../types/domain-types';
+import { LeagueKey } from '../util/league/leagueKey';
 import {WeeklyBonusPoints, PointManipulation, LeaguePointAwards, FanSurveyPoints} from '../enums/enums';
 import { QueenStatus, JoinRequestStatus, NotificationType, QueenSelectionMode } from "@prisma/client";
 
@@ -317,9 +318,7 @@ export const addUserToLeague = async (
             // 3. Update the record for the League table
             logger.debug('leagueOps.Service.ts: adding user to the league', {});
             await client.league.update({
-                where: {
-                    leagueName: league.leagueName,
-                },
+                where: { id: league.id },
                 data: updatedPayload,
             });
 
@@ -378,7 +377,7 @@ export const removeUserFromLeague = async (rawEmail: string, league: League, raw
             data: { users: current.users.filter(userEmail => userEmail !== email) },
         });
         const { count } = await tx.roster.deleteMany({
-            where: { leagueName: league.leagueName, username: email },
+            where: { leagueName: league.leagueName, franchise: league.franchise, season: league.season, username: email },
         });
         return count;
     }).catch((error: unknown) => {
@@ -393,19 +392,20 @@ export const removeUserFromLeague = async (rawEmail: string, league: League, raw
 };
 
 // Doc: Replaces one member's queens in a MANUAL league. Only the league owner may call it.
-// Doc: Args: rawRequestingEmail (string) - caller from the JWT, leagueName (string), rawUsername (string) - member whose roster changes,
+// Doc: Args: rawRequestingEmail (string) - caller from the JWT, key (LeagueKey) - leagueName, franchise, season (#116), rawUsername (string) - member whose roster changes,
 // Doc: queens (string[]) - the full new list ([] clears the roster)
 // Doc: Only Roster.queens is written: currentPoints and pointUpdates are kept. maxQueensPerTeam and bracket rules are not enforced.
 // Doc: Queens are exclusive within the league: the League row is locked FOR UPDATE inside the transaction, so concurrent
 // Doc: assignments in one league run one after another and the conflict check sees the earlier commit.
 // Doc: Throws: LEAGUE_NOT_FOUND, NOT_OWNER, NOT_MANUAL_LEAGUE, UNKNOWN_QUEEN, ROSTER_NOT_FOUND, QUEEN_TAKEN
 // Doc: Returns: Promise<Roster> - the updated roster
-export const assignQueens = async (rawRequestingEmail: string, leagueName: string, rawUsername: string, queens: string[]): Promise<Roster> => {
+export const assignQueens = async (rawRequestingEmail: string, key: LeagueKey, rawUsername: string, queens: string[]): Promise<Roster> => {
+    const { leagueName, franchise, season } = key;
     const requestingEmail = normalizeEmail(rawRequestingEmail);
     const username = normalizeEmail(rawUsername);
-    logger.info('LeagueOps.Service.ts: assignQueens() - assigning queens', {leagueName, username, requestingEmail, queenCount: queens.length});
+    logger.info('LeagueOps.Service.ts: assignQueens() - assigning queens', {leagueName, franchise, season, username, requestingEmail, queenCount: queens.length});
 
-    const league = await prisma.league.findUnique({ where: { leagueName } });
+    const league = await getLeague(leagueName, franchise, season);
     if (!league) {
         logger.error('LeagueOps.Service.ts: assignQueens() - league not found', {leagueName});
         throw new Error('LEAGUE_NOT_FOUND');
@@ -435,14 +435,14 @@ export const assignQueens = async (rawRequestingEmail: string, leagueName: strin
     const updated = await prisma.$transaction(async (tx) => {
         // Doc: Lock the league row so concurrent assignments in this league are serialized.
         await tx.$queryRaw`SELECT "id" FROM "League" WHERE "id" = ${league.id} FOR UPDATE`;
-        const roster = await tx.roster.findFirst({ where: { leagueName, username } });
+        const roster = await tx.roster.findFirst({ where: { leagueName, franchise, season, username } });
         if (!roster) {
             logger.error('LeagueOps.Service.ts: assignQueens() - member has no roster in this league', {leagueName, username});
             throw new Error('ROSTER_NOT_FOUND');
         }
         if (queens.length > 0) {
             const conflict = await tx.roster.findFirst({
-                where: { leagueName, recordId: { not: roster.recordId }, queens: { hasSome: queens } },
+                where: { leagueName, franchise, season, recordId: { not: roster.recordId }, queens: { hasSome: queens } },
             });
             if (conflict) {
                 logger.error('LeagueOps.Service.ts: assignQueens() - a queen is already on another team', {leagueName, username, conflictRecordId: conflict.recordId});
@@ -489,7 +489,7 @@ export const createJoinRequest = async (rawEmail: string, teamName: string, quee
     // }
 
     const existingPending = await prisma.leagueJoinRequest.findFirst({
-        where: { leagueName: league.leagueName, requester: email, status: JoinRequestStatus.PENDING },
+        where: { leagueName: league.leagueName, franchise: league.franchise, season: league.season, requester: email, status: JoinRequestStatus.PENDING },
     });
     if (existingPending) {
         logger.error('LeagueOps.Service.ts: createJoinRequest() - a pending request already exists', {email, leagueName: league.leagueName});
@@ -687,35 +687,31 @@ export const getPendingJoinRequestsForOwner = async (rawEmail: string) => {
 // Doc: Increases the maxPlayers cap for a league.
 // Doc: Args: leagueName (string) - The league to update, newMaxPlayers (number) - The new maximum player count
 // Doc: Returns: Promise<League> - The updated league record
-export const increaseLeagueSize = async (leagueName: string, newMaxPlayers: number) => {
-    logger.info('LeagueOps.Service.ts: increaseLeagueSize() - updating maxPlayers', {leagueName, newMaxPlayers});
+export const increaseLeagueSize = async (leagueId: number, newMaxPlayers: number) => {
+    logger.info('LeagueOps.Service.ts: increaseLeagueSize() - updating maxPlayers', {leagueId, newMaxPlayers});
     return prisma.league.update({
-        where: { leagueName },
+        where: { id: leagueId },
         data: { maxPlayers: newMaxPlayers },
     });
 };
 
 // Doc: Queries the database for all rosters belonging to a specific league.
-// Doc: Args: leagueName (string) - The league name to filter by
+// Doc: Args: leagueName, franchise, season - the league's key (#116); the same name may exist in other seasons
 // Doc: Returns: Promise<Roster[]> - Array of roster records for the specified league
 // Doc: Falls back to RosterHistory when a league has no live rosters — the case once a season has
 // Doc: been archived (see league.service.ts's archiveLeagueSeason()) and its rosters moved out of the
 // Doc: live Roster table. RosterHistory rows carry the same field shape as Roster (see schema.prisma),
 // Doc: so this is transparent to callers.
-export const getAllRostersByLeague = async (leagueName: string) => {
-    logger.debug('LeagueOps.Service.ts: getAllRostersByLeague() - fetching rosters for league', {leagueName});
+export const getAllRostersByLeague = async (leagueName: string, franchise: string, season: number) => {
+    logger.debug('LeagueOps.Service.ts: getAllRostersByLeague() - fetching rosters for league', {leagueName, franchise, season});
     const liveRosters = await prisma.roster.findMany({
-        where: {
-            leagueName: leagueName,
-        },
+        where: { leagueName, franchise, season },
     });
     if (liveRosters.length > 0) return liveRosters;
 
     logger.debug('LeagueOps.Service.ts: getAllRostersByLeague() - no live rosters, checking RosterHistory', {leagueName});
     return prisma.rosterHistory.findMany({
-        where: {
-            leagueName: leagueName,
-        },
+        where: { leagueName, franchise, season },
     });
 };
 

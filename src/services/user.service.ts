@@ -99,18 +99,14 @@ export const getUserRecord = async (email: string) => {
     allLeagues.forEach(league => leagueMap.set(league.id, league));
     const uniqueLeagues = Array.from(leagueMap.values());
     
-    // Extract the list of unique league names to use in the Roster filter
-    const leagueNames = uniqueLeagues.map(league => league.leagueName);
-    
     // --- Roster Lookup ---
 
-    // Load Roster records associated with the user AND their unique leagues
-    const userRosters = await prisma.roster.findMany({
+    // Load the user's Roster records for their unique leagues. A league is keyed by name, franchise
+    // and season (#116), since the same name can be reused in another season.
+    const userRosters = uniqueLeagues.length === 0 ? [] : await prisma.roster.findMany({
         where: {
             username: userRecord.email, // Filter by the specific user
-            leagueName: {
-                in: leagueNames, // Filter by the aggregated list of leagues
-            },
+            OR: uniqueLeagues.map(league => ({ leagueName: league.leagueName, franchise: league.franchise, season: league.season })),
         },
     });
 
