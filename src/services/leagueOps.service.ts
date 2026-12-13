@@ -2,7 +2,8 @@ import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
 import { normalizeEmail } from '../util/email/normalizeEmail';
 
-import { getLeague } from "./league.service";
+import { getLeague, deleteLeague } from "./league.service";
+import { getSeasonRecord } from "./activeSeasons.service";
 import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./queen.service";
 // SUBSCRIPTION-SHELVED: see #159
 // import { isOverFreeLeagueLimit } from "./subscription.service";
@@ -11,7 +12,7 @@ import {League, Roster, User, BracketName, Prisma} from '@prisma/client';
 import { TalliedEpisodeSurvey, FanSurveyComputeResult } from '../types/domain-types';
 import { LeagueKey, isUniqueViolation } from '../util/league/leagueKey';
 import {WeeklyBonusPoints, PointManipulation, LeaguePointAwards, FanSurveyPoints} from '../enums/enums';
-import { QueenStatus, JoinRequestStatus, NotificationType, QueenSelectionMode } from "@prisma/client";
+import { QueenStatus, JoinRequestStatus, NotificationType, QueenSelectionMode, ActivityStatus } from "@prisma/client";
 
 // Doc: Thrown when an episode's scoring (weeklyUpdate, #108) or survey bonus (weeklySurvey, #147) was already
 // Doc: applied. Nothing is written when it is thrown. Controllers map it to 409.
@@ -423,6 +424,37 @@ export const removeUserFromLeague = async (rawEmail: string, league: League, raw
     return { email, deletedRosters };
 };
 
+// Doc: Season statuses in which an owner may delete their league (#163). INACTIVE seasons are archived,
+// Doc: and their standings are the season's record, so they stay out of reach.
+export const OWNER_DELETABLE_SEASON_STATUSES: ActivityStatus[] = [ActivityStatus.UPCOMING, ActivityStatus.ACTIVE];
+
+// Doc: Deletes a league for its owner (#163): the League row plus every Roster and LeagueJoinRequest row with
+// Doc: its key, in one transaction (league.service.ts's deleteLeague()). Nothing is archived and members aren't notified.
+// Doc: Args: rawRequestingEmail (string) - the caller, from req.user; key (LeagueKey) - the league
+// Doc: Throws: 'LEAGUE_NOT_FOUND' | 'NOT_OWNER' | 'SEASON_NOT_OPEN' (the season isn't UPCOMING or ACTIVE)
+// Doc: Returns: Promise<{ deletedRosters: number, deletedJoinRequests: number }>
+export const deleteLeagueAsOwner = async (rawRequestingEmail: string, key: LeagueKey) => {
+    const requestingEmail = normalizeEmail(rawRequestingEmail);
+    const { leagueName, franchise, season } = key;
+    logger.info('LeagueOps.Service.ts: deleteLeagueAsOwner() - attempting delete', {leagueName, franchise, season, requestingEmail});
+
+    const league = await getLeague(leagueName, franchise, season);
+    if (!league) throw new Error('LEAGUE_NOT_FOUND');
+    if (league.owner !== requestingEmail) {
+        logger.error('LeagueOps.Service.ts: deleteLeagueAsOwner() - requester is not the owner', {requestingEmail, owner: league.owner});
+        throw new Error('NOT_OWNER');
+    }
+    const seasonRecord = await getSeasonRecord(franchise, season);
+    if (!seasonRecord || !OWNER_DELETABLE_SEASON_STATUSES.includes(seasonRecord.activityStatus)) {
+        logger.error('LeagueOps.Service.ts: deleteLeagueAsOwner() - season is not UPCOMING or ACTIVE', {franchise, season, status: seasonRecord?.activityStatus});
+        throw new Error('SEASON_NOT_OPEN');
+    }
+
+    const result = await deleteLeague(leagueName, franchise, season);
+    if (!result) throw new Error('LEAGUE_NOT_FOUND');
+    return { deletedRosters: result.deletedRosters, deletedJoinRequests: result.deletedJoinRequests };
+};
+
 // Doc: Replaces one member's queens in a MANUAL league. Only the league owner may call it.
 // Doc: Args: rawRequestingEmail (string) - caller from the JWT, key (LeagueKey) - leagueName, franchise, season (#116), rawUsername (string) - member whose roster changes,
 // Doc: queens (string[]) - the full new list ([] clears the roster)
@@ -716,8 +748,8 @@ export const getPendingJoinRequestsForOwner = async (rawEmail: string) => {
     });
 };
 
-// Doc: Increases the maxPlayers cap for a league.
-// Doc: Args: leagueName (string) - The league to update, newMaxPlayers (number) - The new maximum player count
+// Doc: Sets the maxPlayers cap for a league, higher or lower (#158). The controller checks it isn't below the member count.
+// Doc: Args: leagueId (number) - The league to update, newMaxPlayers (number) - The new maximum player count
 // Doc: Returns: Promise<League> - The updated league record
 export const increaseLeagueSize = async (leagueId: number, newMaxPlayers: number) => {
     logger.info('LeagueOps.Service.ts: increaseLeagueSize() - updating maxPlayers', {leagueId, newMaxPlayers});

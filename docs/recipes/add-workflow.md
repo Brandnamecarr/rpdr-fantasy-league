@@ -14,6 +14,7 @@
    export const myThing: WorkflowDefinition = {
        id: 'my-thing',                        // kebab-case; the contract with the web repo
        name: 'My Thing',
+       inputFields: ['franchise', 'season'], // only if it takes input; marks it requiresInput in GET /admin/workflows
        steps: [
            { name: 'MyThing-L1-DoFirst', run: async (input) => { /* ... */ return 'summary'; } },
        ],
@@ -25,5 +26,5 @@
    - Keep steps safe to rerun wherever you can.
    - Constants shared between workflows go in `workflow.constants.ts`.
 3. **Register it:** import the workflow and add it to `WORKFLOWS` in `src/workflows/workflow.definitions.ts`.
-4. **Web:** add `{ id, name, stepNames, requiresInput? }` to the `WORKFLOWS` array in `rpdr-fantasy-web/src/components/Admin/WorkflowsTab.tsx`. The `id` and step names must match exactly. If the workflow takes input, also add an input form in that file.
+4. **Web:** nothing to list. `WorkflowsTab.tsx` loads every registered workflow from `GET /admin/workflows` (#127). If the workflow takes input, add an input form in `rpdr-fantasy-web/src/components/Admin/WorkflowsTab.tsx`, keyed on the workflow's `id`.
 5. Run it from the admin panel locally and check that every step reports success.

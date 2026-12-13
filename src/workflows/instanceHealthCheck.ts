@@ -1,7 +1,7 @@
 // Doc: InstanceHealthCheck reports on the health of the EC2 host the server process is running on
 // Doc: (this app runs directly under pm2, not in a container, so Node's `os` module reflects real
-// Doc: host-level numbers). `id` is the contract with the frontend (WorkflowsTab.tsx's hardcoded
-// Doc: WORKFLOWS list) — keep it in sync if either side changes.
+// Doc: host-level numbers). `id` is the contract with the frontend (WorkflowsTab.tsx, which loads
+// Doc: the list from GET /admin/workflows) — keep it in sync if either side changes.
 import { exec } from 'child_process';
 import * as os from 'os';
 import logger from '../util/logger/LoggerImpl';

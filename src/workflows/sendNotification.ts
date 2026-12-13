@@ -1,7 +1,7 @@
 // Doc: SendNotification creates an in-app Notification record (see notification.service.ts) for an
 // Doc: explicit, admin-selected list of user emails — the notification equivalent of SendEmail, but
 // Doc: targeted at a specific group of users instead of a league/franchise/season. `id` is the
-// Doc: contract with the frontend (WorkflowsTab.tsx's hardcoded WORKFLOWS list) — keep it in sync if
+// Doc: contract with the frontend (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) — keep it in sync if
 // Doc: either side changes. Requires `input` (see SendNotificationInput in types/domain-types.ts)
 // Doc: passed through POST /admin/workflows/execute.
 import logger from '../util/logger/LoggerImpl';
@@ -83,6 +83,7 @@ async function sendNotificationsStep(input?: WorkflowInput): Promise<string> {
 export const sendNotification: WorkflowDefinition = {
     id: 'send-notification',
     name: 'Send Notification',
+    inputFields: ['recipients', 'source', 'content'],
     steps: [
         { name: 'SendNotification-L1-ResolveRecipients', run: resolveRecipientsStep },
         { name: 'SendNotification-L2-SendNotifications', run: sendNotificationsStep },

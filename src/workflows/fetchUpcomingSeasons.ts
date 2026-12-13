@@ -3,7 +3,7 @@
 // Doc: upserts into the existing ActiveSeasons table (as UPCOMING) — the same table/route the Dashboard's
 // Doc: UpcomingSeasonsPanel already reads via GET /activeSeason/getUpcomingSeasons, so once this step is
 // Doc: filled in, fetched premiere dates show up there with no frontend changes needed.
-// Doc: `id` is the contract with the frontend (WorkflowsTab.tsx's hardcoded WORKFLOWS list) — keep it
+// Doc: `id` is the contract with the frontend (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) — keep it
 // Doc: in sync if either side changes.
 // Doc: TODO: the source isn't decided yet — step 1 only logs a TODO where the real fetch/scrape would go.
 import logger from '../util/logger/LoggerImpl';

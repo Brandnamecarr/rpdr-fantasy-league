@@ -121,7 +121,7 @@ export interface GetRostersByLeagueBody {
     season: number;
 }
 
-// Doc: Request body for POST /admin/deleteLeague.
+// Doc: Request body for POST /admin/deleteLeague and POST /leagueOps/deleteLeague (#163).
 export interface DeleteLeagueBody {
     leagueName: string;
     franchise: string;
@@ -312,4 +312,13 @@ export interface SurveyLook {
     name: string;
     imageKey: string;
     imageUrl: string;
+}
+
+// Doc: One entry in the GET /admin/workflows response (#127). Mirrored by WorkflowsTab.tsx.
+export interface WorkflowSummary {
+    id: string;
+    name: string;
+    stepNames: string[];
+    requiresInput: boolean;
+    inputFields: string[];
 }

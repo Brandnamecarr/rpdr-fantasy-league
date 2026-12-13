@@ -1,5 +1,5 @@
 // Doc: Test workflow used to verify S3 connectivity end-to-end via the admin-panel workflow runner.
-// Doc: `id` is the contract with the frontend (WorkflowsTab.tsx's hardcoded WORKFLOWS list) —
+// Doc: `id` is the contract with the frontend (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) —
 // Doc: keep it in sync if either side changes.
 import logger from '../util/logger/LoggerImpl';
 import { listKeys } from '../util/aws/S3Manager';

@@ -1,6 +1,6 @@
 // Doc: SendEmail resolves a recipient list (either every member of every league in a franchise/season,
 // Doc: or "all subscribers") and sends each of them an email with the given subject/message.
-// Doc: `id` is the contract with the frontend (WorkflowsTab.tsx's hardcoded WORKFLOWS list) —
+// Doc: `id` is the contract with the frontend (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) —
 // Doc: keep it in sync if either side changes. Like LookFinder, SendEmail requires `input` (see
 // Doc: SendEmailInput in types/domain-types.ts) passed through POST /admin/workflows/execute.
 // Doc: Email sending isn't implemented yet — step 2 only logs where the call to the email utility
@@ -98,6 +98,7 @@ async function sendEmailsStep(input?: WorkflowInput): Promise<string> {
 export const sendEmail: WorkflowDefinition = {
     id: 'send-email',
     name: 'Send Email',
+    inputFields: ['target', 'franchise', 'season', 'subject', 'message'],
     steps: [
         { name: 'SendEmail-L1-ResolveRecipients', run: resolveRecipientsStep },
         { name: 'SendEmail-L2-SendEmails', run: sendEmailsStep },

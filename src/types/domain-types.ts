@@ -76,6 +76,9 @@ export interface WorkflowDefinition {
     id: string;
     name: string;
     steps: WorkflowStepDefinition[];
+    // Doc: Names of the `input` fields the workflow reads. Present (non-empty) means it can't run without
+    // Doc: input; GET /admin/workflows reports it as requiresInput (#127).
+    inputFields?: string[];
 }
 
 // Doc: Input required by the LookFinder workflow (src/workflows/lookFinder.ts) — the franchise/season/

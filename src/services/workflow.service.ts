@@ -6,8 +6,9 @@
 import { randomUUID } from 'crypto';
 import prisma from '../db/prisma.client';
 import logger from '../util/logger/LoggerImpl';
-import { getWorkflowDefinition } from '../workflows/workflow.definitions';
+import { getWorkflowDefinition, WORKFLOWS } from '../workflows/workflow.definitions';
 import { ExecutionState, WorkflowInput } from '../types/domain-types';
+import { WorkflowSummary } from '../types/api-types';
 
 // Doc: executionId -> live execution state. Cleared out after EXECUTION_TTL_MS once terminal.
 const executions = new Map<string, ExecutionState>();
@@ -111,3 +112,14 @@ export const startWorkflowExecution = (workflowId: string, input?: WorkflowInput
 export const getExecutionStatus = (executionId: string): ExecutionState | null => {
     return executions.get(executionId) ?? null;
 };
+
+// Doc: Every registered workflow as the admin panel lists it (#127): id, name, step names in order,
+// Doc: and the input fields it needs. GET /admin/workflows returns this, so the web keeps no copy.
+export const listWorkflows = (): WorkflowSummary[] =>
+    WORKFLOWS.map(w => ({
+        id: w.id,
+        name: w.name,
+        stepNames: w.steps.map(step => step.name),
+        requiresInput: (w.inputFields?.length ?? 0) > 0,
+        inputFields: w.inputFields ?? [],
+    }));

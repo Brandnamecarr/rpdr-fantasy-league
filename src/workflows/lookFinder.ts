@@ -1,7 +1,7 @@
 // Doc: LookFinder scrapes queen look photos for a franchise/season/episode from the Drag Race fandom
 // Doc: wiki, validates that every currently-active queen in that franchise/season has a matching
 // Doc: uploaded file, then opens that episode's weekly fan survey. `id` is the contract with the
-// Doc: frontend (WorkflowsTab.tsx's hardcoded WORKFLOWS list) — keep it in sync if either side
+// Doc: frontend (WorkflowsTab.tsx, which loads the list from GET /admin/workflows and keys its input forms on `id`) — keep it in sync if either side
 // Doc: changes. Unlike the other workflows here, LookFinder requires `input` (see LookFinderInput in
 // Doc: types/domain-types.ts) passed through POST /admin/workflows/execute.
 import * as cheerio from 'cheerio';
@@ -469,6 +469,7 @@ async function openWeeklySurvey(input?: WorkflowInput): Promise<string> {
 export const lookFinder: WorkflowDefinition = {
     id: 'look-finder',
     name: 'LookFinder',
+    inputFields: ['franchise', 'season', 'episode', 'bracketName'],
     steps: [
         { name: 'LookFinder-L1-Scrape', run: scrapeQueenImages },
         { name: 'LookFinder-L2-Validate', run: validateQueenImages },
