@@ -17,9 +17,9 @@ router.get("/getEpisodeHistory", leagueOpsController.getEpisodeHistory);
 // Doc: GET /leagueOps/getTalliedFanSurveyResults?franchise=&season= - Returns tallied fan survey results per episode
 router.get("/getTalliedFanSurveyResults", leagueOpsController.getTalliedFanSurveyResults);
 
-// Doc: POST /leagueOps/weeklyUpdate - Processes weekly episode results and updates points (body: {franchise, season, maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, linSyncWinner, eliminated})
+// Doc: POST /leagueOps/weeklyUpdate - Processes weekly episode results and updates points; 409 if the episode is already scored (body: {franchise, season, episode, maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, linSyncWinner, eliminated})
 router.post("/weeklyUpdate", requireAdmin, leagueOpsController.weeklyUpdate);
-// Doc: POST /leagueOps/weeklySurvey - Processes weekly survey results (body: {toots, boots, iconicQueens, cringeQueens, queenOfTheWeek})
+// Doc: POST /leagueOps/weeklySurvey - Processes weekly survey results (body: {franchise, season, episode, toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName?}). 409 if that episode's survey was already applied.
 router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
 // Doc: POST /leagueOps/addUserToLeague - Adds the caller to an existing league (body: {teamName, leagueName, queens, franchise, season}; any username is ignored); OPEN leagues need exactly maxQueensPerTeam queens (per bracket in a bracket season), Manual leagues need queens absent or []
 router.post('/addUserToLeague', leagueOpsController.addUserToLeague);

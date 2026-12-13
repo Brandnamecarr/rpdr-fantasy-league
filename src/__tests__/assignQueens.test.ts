@@ -13,7 +13,7 @@ jest.mock('../db/prisma.client', () => ({
         league: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
         roster: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
         queen: { findMany: jest.fn(), updateMany: jest.fn() },
-        episodeResult: { upsert: jest.fn() },
+        episodeResult: { findUnique: jest.fn(), create: jest.fn() },
         activeSeasons: { findFirst: jest.fn() },
         bracket: { findFirst: jest.fn(), findMany: jest.fn() },
     },
@@ -32,7 +32,7 @@ const db = prisma as unknown as {
     league: Record<'findFirst' | 'findUnique' | 'create' | 'update', M>;
     roster: Record<'create' | 'findMany' | 'findFirst' | 'update', M>;
     queen: Record<'findMany' | 'updateMany', M>;
-    episodeResult: { upsert: M };
+    episodeResult: { findUnique: M; create: M };
 };
 
 const OWNER = 'OWNER@X.COM';
@@ -187,7 +187,9 @@ describe('weekly scoring with an unassigned roster', () => {
             queens: [], currentPoints: 40, pointUpdates: [],
         }]);
         db.roster.update.mockReset().mockResolvedValue(sentinel);
-        db.episodeResult.upsert.mockResolvedValue({});
+        db.episodeResult.findUnique.mockResolvedValue(null);
+        db.episodeResult.create.mockResolvedValue({});
+        db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
 
         const result = await weeklyUpdate('USA', 19, 1, ['Shea'], false, [], [], [], [], [], []);
 

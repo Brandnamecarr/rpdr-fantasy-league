@@ -1,7 +1,7 @@
 // Doc: Common TypeScript types used internally throughout the application (auth payloads, logging,
 // Doc: workflows, AWS/email utilities, error inspection).
 // Doc: HTTP request/response types (Express request extensions, request bodies, response shapes) live in ./api-types instead.
-import { BracketName } from "@prisma/client";
+import { BracketName, Roster } from "@prisma/client";
 
 // Doc: Payload structure for JWT tokens containing user identification
 // Doc: Properties: id (number) - user ID, email (string) - user email address
@@ -48,6 +48,15 @@ export interface TalliedEpisodeSurvey {
     bestDressed: string[];
     worstDressed: string[];
 }
+
+// Doc: What computeFanSurvey() did for one episode (#121). `computed` carries the updated rosters;
+// Doc: every other status means no points were written. #111's survey job maps each status to a job state.
+export type FanSurveyComputeResult =
+    | { status: 'computed'; rosters: Roster[] }
+    | { status: 'already_computed' }
+    | { status: 'no_responses' }
+    | { status: 'no_rosters' }
+    | { status: 'bracket_not_found' };
 
 // Doc: Loosely-typed input bag threaded from POST /admin/workflows/execute's optional `input` body
 // Doc: field through to every step's run(). Workflows that need input (see LookFinderInput below)

@@ -2,7 +2,7 @@
 // Doc: Extends base Express Request types with specific body structures for different endpoints.
 // Doc: Internal (non-HTTP) types live in ./domain-types instead.
 import {Request} from 'express';
-import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode } from "@prisma/client";
+import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode } from "@prisma/client";
 import { UserTokenPayload, LogEntry } from './domain-types';
 
 export interface LoginRequest extends Request {
@@ -75,6 +75,8 @@ export interface WeeklyUpdateBody {
 export interface WeeklySurveyBody {
     franchise: string;
     season: number;
+    // Doc: Required (#147). A second call for the same franchise/season/episode returns 409.
+    episode: number;
     toots: string[];
     boots: string[];
     iconicQueens: string[];
@@ -245,6 +247,7 @@ export interface DatabaseDumpTables {
     fanSurveyData: DumpTable<FanSurveyData>;
     seasonFinaleResponses: DumpTable<SeasonFinaleResponse>;
     episodeResults: DumpTable<EpisodeResult>;
+    weeklySurveyResults: DumpTable<WeeklySurveyResult>;
     workflowExecutionResults: DumpTable<WorkflowExecutionResults>;
 }
 

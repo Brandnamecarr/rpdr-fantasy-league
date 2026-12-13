@@ -149,6 +149,9 @@ export const adminWeeklyUpdate = async (req: Request, res: Response) => {
         logger.info('Admin.Controller.ts: adminWeeklyUpdate() - complete', { franchise, season, episode });
         return res.status(201).json(resp);
     } catch (error) {
+        if (error instanceof leagueOpsService.AlreadyAppliedError) {
+            return res.status(409).json({ Error: error.message });
+        }
         logger.error('Admin.Controller.ts: adminWeeklyUpdate() - failed', { error });
         return res.status(500).json({ Error: 'Error processing weekly update' });
     }

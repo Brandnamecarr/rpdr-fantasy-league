@@ -33,25 +33,30 @@ export const weeklyUpdate = async (req: Request<unknown, unknown, WeeklyUpdateBo
         logger.info('LeagueOps.Controller.ts: successfully updated point totals, returning 201');
         return res.status(201).json(resp);
     } catch (error) {
+        if (error instanceof leagueOpsService.AlreadyAppliedError) {
+            return res.status(409).json({ Error: error.message });
+        }
         logger.error('LeagueOps.Controller.ts: error in weeklyUpdate(): ', {error});
         return res.status(500).json({Error: 'Error processing weekly update'});
     }
 };
 
 // Doc: Processes weekly survey results including toots, boots, iconic/cringe queens, and queen of the week.
-// Doc: Args: req (Request<unknown, unknown, WeeklySurveyBody>) - Express request object with body containing {toots: string[], boots: string[], iconicQueens: string[], cringeQueens: string[], queenOfTheWeek: string[]}, res (Response) - Express response object
-// Doc: Route: Likely POST /league-ops/weekly-survey
+// Doc: Body: {franchise, season, episode, toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName?}
+// Doc: Returns 400 without franchise, season or episode, and 409 if this episode's survey was already applied (#147).
+// Doc: Route: POST /leagueOps/weeklySurvey
 export const weeklySurvey = async (req: Request<unknown, unknown, WeeklySurveyBody>, res: Response) => {
-    const {franchise, season, toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName} = req.body;
-    logger.info('LeagueOps.Controller.ts: weeklySurvey() - request received', {franchise, season, tootCount: toots?.length, bootCount: boots?.length, queenOfTheWeek, bracketName});
+    const {franchise, season, episode, toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName} = req.body;
+    logger.info('LeagueOps.Controller.ts: weeklySurvey() - request received', {franchise, season, episode, tootCount: toots?.length, bootCount: boots?.length, queenOfTheWeek, bracketName});
 
-    if (!franchise || !season) {
-        logger.error('LeagueOps.Controller.ts: weeklySurvey() - missing franchise or season');
-        return res.status(400).json({ Error: 'franchise and season are required' });
+    const episodeNumber = Number(episode);
+    if (!franchise || !season || !Number.isInteger(episodeNumber) || episodeNumber < 1) {
+        logger.error('LeagueOps.Controller.ts: weeklySurvey() - missing franchise, season or episode');
+        return res.status(400).json({ Error: 'franchise, season and episode are required' });
     }
 
     try {
-        let resp = await leagueOpsService.weeklySurvey(franchise, Number(season), toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName);
+        let resp = await leagueOpsService.weeklySurvey(franchise, Number(season), episodeNumber, toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName);
         if(!resp) {
             logger.error('LeagueOps.Controller.ts: got back null from weeklySurvey, returning 404');
             return res.status(404).json({Error: "Error with weeklySurvey"});
@@ -59,6 +64,9 @@ export const weeklySurvey = async (req: Request<unknown, unknown, WeeklySurveyBo
         logger.info('LeagueOps.Controller.ts: successfully performed weeklySurvey update, returning 201');
         return res.status(201).json(resp);
     } catch (error) {
+        if (error instanceof leagueOpsService.AlreadyAppliedError) {
+            return res.status(409).json({ Error: error.message });
+        }
         logger.error('LeagueOps.Controller.ts: Error with Weekly Survey', {error});
         return res.status(500).json({Error: 'Error processing weekly survey'});
     }
@@ -362,16 +370,19 @@ export const computeFanSurvey = async (req: Request<unknown, unknown, ComputeFan
 
     try {
         const resp = await leagueOpsService.computeFanSurvey(franchise, Number(season), Number(episode), bracketName);
-        if (resp === 'ALREADY_COMPUTED') {
-            logger.info('LeagueOps.Controller.ts: computeFanSurvey() - survey already computed', { franchise, season, episode });
-            return res.status(200).json({ message: 'Survey results already computed for this episode' });
+        switch (resp.status) {
+            case 'already_computed':
+                logger.info('LeagueOps.Controller.ts: computeFanSurvey() - survey already computed', { franchise, season, episode });
+                return res.status(200).json({ message: 'Survey results already computed for this episode' });
+            case 'no_responses':
+            case 'no_rosters':
+            case 'bracket_not_found':
+                logger.error('LeagueOps.Controller.ts: computeFanSurvey() - nothing to compute', { status: resp.status });
+                return res.status(404).json({ Error: 'No survey responses found for this episode' });
+            case 'computed':
+                logger.info('LeagueOps.Controller.ts: computeFanSurvey() - points applied successfully', { updatedRosters: resp.rosters.length });
+                return res.status(201).json({ updatedRosters: resp.rosters.length, rosters: resp.rosters });
         }
-        if (!resp) {
-            logger.error('LeagueOps.Controller.ts: computeFanSurvey() - no responses or rosters found');
-            return res.status(404).json({ Error: 'No survey responses found for this episode' });
-        }
-        logger.info('LeagueOps.Controller.ts: computeFanSurvey() - points applied successfully', { updatedRosters: resp.length });
-        return res.status(201).json({ updatedRosters: resp.length, rosters: resp });
     } catch (error) {
         logger.error('LeagueOps.Controller.ts: computeFanSurvey() - unexpected error', { error });
         return res.status(500).json({ Error: 'Error computing fan survey results' });
