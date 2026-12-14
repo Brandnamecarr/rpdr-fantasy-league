@@ -13,7 +13,6 @@ logs/
 # Local dev scripts — not needed in container
 run_local.sh
 run_local_windows.bat
-build_and_run.sh
 run_bit.sh
 
 # Test suite — not part of the production image
