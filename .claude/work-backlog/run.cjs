@@ -4,8 +4,9 @@
 // Each issue runs as its own headless `claude -p "/implement-issue <N>"` in the issue's repo, with a
 // time limit and a budget cap. The journals in AI/issue-files decide what is eligible; see
 // specs/2026-12-04-work-backlog-design.md (owner's workspace). Prints one line per event:
-//   ▶ started   ✔ PR opened   ⏸ needs the owner / waiting   ✖ failed   ⌛ timed out   · dry run / skip
-// Ctrl+C once: finish the current issue, then stop. Twice: kill it too.
+//   ▶ started   … progress (a new journal log line)   ✔ PR opened   ⏸ needs the owner / waiting
+//   ✖ failed   ⌛ timed out   · dry run / skip
+// Ctrl+C or AI/runs/STOP: kill the issue in progress and end the run.
 // On macOS it holds `caffeinate -i` for its own lifetime, so idle sleep can't freeze a run (time asleep
 // still counts against the per-issue time limit).
 'use strict';
@@ -25,9 +26,14 @@ function questionOf(journal) {
   const m = q.match(/\*\*Question:\*\*\s*(.+)/);
   return (m ? m[1] : q.split('\n').find((l) => l.trim()) || 'see the journal').trim();
 }
+// The journal's log lines, without their timestamps.
+function logLines(journal) {
+  return ((journal && journal.sections.Logs) || '').split('\n').filter((l) => l.trim())
+    .map((l) => l.replace(/^- \d{4}-\d\d-\d\d \d\d:\d\d /, ''));
+}
 function lastLog(journal) {
-  const logs = ((journal && journal.sections.Logs) || '').split('\n').filter((l) => l.trim());
-  return logs.length ? logs[logs.length - 1].replace(/^- \d{4}-\d\d-\d\d \d\d:\d\d /, '') : 'no log lines';
+  const logs = logLines(journal);
+  return logs.length ? logs[logs.length - 1] : 'no log lines';
 }
 
 async function runLoop(deps, { config, dryRun = false }) {
@@ -89,12 +95,27 @@ async function runLoop(deps, { config, dryRun = false }) {
     deps.writeJournal(jPath, J.appendLine(j, 'Logs', 'orchestrator', 'run started', deps.now()));
     deps.print(eventLine('start', { ref, title: next.issue.title }));
 
+    // Progress: print each new pipeline log line (not the orchestrator's own). poll returns true
+    // once the owner asks to stop, so spawnIssue kills the issue at once.
+    let seen = logLines(deps.readJournal(jPath)).length;
+    const printProgress = () => {
+      const all = logLines(deps.readJournal(jPath));
+      for (const l of all.slice(seen)) if (!l.startsWith('orchestrator:')) deps.print(eventLine('progress', { ref, reason: l }));
+      seen = Math.max(seen, all.length);
+    };
+    const poll = () => {
+      try { printProgress(); } catch { /* journal unreadable for a moment: next poll */ }
+      return Boolean(deps.shouldStop());
+    };
+
     const t0 = deps.now();
     const res = await deps.spawnIssue(repo, n, {
       timeoutMs: config.issueTimeoutMinutes * 60000,
       budget: config.maxBudgetUsdPerIssue,
       logFile: `${deps.runsDir}/${next.short}-${n}-${fileStamp(t0)}.jsonl`,
+      poll,
     });
+    try { printProgress(); } catch { /* the outcome line still follows */ }
     const minutes = minutesBetween(t0, deps.now());
     j = deps.readJournal(jPath);
     const pr = await deps.openPrClosing(repo, n);
@@ -138,8 +159,8 @@ function killTree(child, { platform = process.platform, execFileSync = childProc
   }
 }
 
-// Stop between issues when Ctrl+C was pressed or AI/runs/STOP exists (the skill creates it: a
-// Monitor-started process on Windows can't be sent Ctrl+C).
+// Stop when Ctrl+C was pressed or AI/runs/STOP exists (the skill creates it: a Monitor-started
+// process on Windows can't be sent Ctrl+C). Checked between issues and on every poll during one.
 function stopRequested(stopState, stopFile, exists = fs.existsSync) {
   return Boolean(stopState.stop) || exists(stopFile);
 }
@@ -182,7 +203,7 @@ function realDeps(config, { assumeLive = [], stopState }) {
       const inCheckout = fs.existsSync(path.join(repo.path, '.claude', 'skills', 'implement-issue', 'SKILL.md'));
       return repoLive({ onMain, inCheckout });
     },
-    spawnIssue: (repo, n, { timeoutMs, budget, logFile }) => new Promise((resolve) => {
+    spawnIssue: (repo, n, { timeoutMs, budget, logFile, poll, pollMs = 15000 }) => new Promise((resolve) => {
       fs.mkdirSync(path.dirname(logFile), { recursive: true });
       const log = fs.createWriteStream(logFile);
       const win = process.platform === 'win32';
@@ -194,7 +215,9 @@ function realDeps(config, { assumeLive = [], stopState }) {
         ? childProcess.spawn('claude', args.map((a) => (/\s/.test(a) ? `"${a}"` : a)), { cwd: repo.path, shell: true, windowsHide: true, detached: true })
         : childProcess.spawn('claude', args, { cwd: repo.path, detached: true });
       current = { child, stoppedByOwner: false };
+      const ticker = poll ? setInterval(() => { if (poll()) stopState.killCurrent(); }, pollMs) : null;
       superviseChild(child, { log, timeoutMs, kill: () => killTree(child) }).then((res) => {
+        clearInterval(ticker);
         const stoppedByOwner = Boolean(current && current.stoppedByOwner);
         current = null;
         resolve({ ...res, stoppedByOwner });
@@ -235,16 +258,14 @@ function superviseChild(child, { log, timeoutMs, graceMs = 60000, kill }) {
   });
 }
 
-// Ctrl+C once: finish the current issue, then stop. Twice: kill it too. SIGTERM, SIGBREAK (Ctrl+Break
-// or a closed console on Windows) and process exit kill it at once: the child is detached and would
-// otherwise keep running with no time limit.
+// Ctrl+C kills the issue in progress and ends the run (the loop still writes the summary). SIGTERM,
+// SIGBREAK (Ctrl+Break or a closed console on Windows) and process exit kill it too: the child is
+// detached and would otherwise keep running with no time limit.
 function installSignalHandlers(proc, stopState) {
-  let sigints = 0;
   proc.on('SIGINT', () => {
-    sigints++;
     stopState.stop = true;
-    if (sigints === 1) proc.stdout.write('Stopping after the current issue. Press Ctrl+C again to stop it now.\n');
-    else stopState.killCurrent();
+    proc.stdout.write('Stopping: killing the issue in progress.\n');
+    stopState.killCurrent();
   });
   for (const sig of ['SIGTERM', 'SIGBREAK']) {
     proc.on(sig, () => { stopState.stop = true; stopState.killCurrent(); if (proc.exit) proc.exit(1); });

@@ -145,7 +145,8 @@ In `rpdr-fantasy-league`, run `/work-backlog` in Claude Code to take every eligi
 - **Never touched:** issues without `ready-for-dev`, and issues waiting on an owner decision. `rpdr-fantasy-ios-app` is out of scope.
 - **Watch-only:** a repo whose `main` doesn't have `/implement-issue` yet is listed in the summary but not run.
 - **Files:** `AI/plan-files/` (designs), `AI/code-plans/` (implementation plans), `AI/issue-files/` (journals), and `AI/runs/` (raw run output, one summary table per run, and each issue's scratch files in `AI/runs/<repo>-<N>/`).
-- **Stopping:** say "stop" to the session (it creates `AI/runs/STOP`), or press Ctrl+C in a terminal. The issue in progress finishes first.
+- **Progress:** while an issue runs, the loop checks its journal every 15 seconds and prints each new step the pipeline logs, so the session shows which step it's on.
+- **Stopping:** say "stop" to the session (it creates `AI/runs/STOP`), or press Ctrl+C in a terminal. The whole run ends within 15 seconds: the issue in progress is killed, marked `failed: stopped by owner`, and retried on the next run.
 
 ## Enforcement
 

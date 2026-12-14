@@ -29,22 +29,32 @@ node .claude/work-backlog/run.cjs $ARGUMENTS
 
 ## Relay
 
-Relay each event in one line, as it arrives:
+Every event line already holds what the owner needs: the link, the question or the cause. Relay each one as it arrives, in one line, with nothing added:
 - `▶` an issue started.
+- `…` progress: the step the pipeline just logged (design, review, plan, implement, test, PR). Relay it as is.
 - `✔` a PR opened. Include the link.
-- `⏸` the issue needs the owner, or is waiting for web's pipeline. Read the journal path in the line, and add the question from `## Open question` in one line. The owner answers under `## Owner decision` in that file, and the next `/work-backlog` run picks it up.
-- `✖` the issue failed. Read the last few `## Logs` lines of its journal (`AI/issue-files/<repo>-<N>.md`) and add one line of cause.
+- `⏸` the issue needs the owner, or is waiting for web's pipeline. The line holds the question and the journal path. The owner answers under `## Owner decision` in that file, and the next `/work-backlog` run picks it up.
+- `✖` the issue failed. The line holds the cause.
 - `⌛` the issue timed out.
 - `·` (dry run or skip) relay as a short list.
 
-At the end the script prints a summary table and saves it to `AI/runs/<timestamp>.md`. Show the table, and list any issue that needs the owner with its journal path.
+At the end the script prints a summary table and saves it to `AI/runs/<timestamp>.md`. Show the table once.
 
 ## Stop
 
-When the owner says stop:
-1. Create the stop file: `node -e "const p=require('./.claude/implement-issue/scripts/lib.cjs').aiPaths('x',0).runs; require('fs').mkdirSync(p,{recursive:true}); require('fs').writeFileSync(p+'/STOP','')"`. That is `AI/runs/STOP`.
-2. The loop finishes the issue in progress, starts no new one, writes the summary and exits. The stop file is removed on the next start.
-3. If the owner wants the current issue killed too, stop the Monitor task. The issue's journal is then `running`, and the next run retries it.
+When the owner says stop, create the stop file `AI/runs/STOP`:
+
+```
+node -e "const p=require('./.claude/implement-issue/scripts/lib.cjs').aiPaths('x',0).runs; require('fs').mkdirSync(p,{recursive:true}); require('fs').writeFileSync(p+'/STOP','')"
+```
+
+Within 15 seconds the loop kills the issue in progress, starts no new one, writes the summary and exits. The killed issue's journal says `failed: stopped by owner`, and the next run retries it. The stop file is removed on the next start.
+
+## Keep this session small
+
+This session runs for hours, so it holds only the event lines and your one-line relays.
+- Don't read journals, `AI/runs/*.jsonl` logs, designs or PRs while the loop runs, and don't check on the loop between events. If the owner asks about an issue, answer from the event lines, or read only the part of the journal they asked about.
+- Don't investigate or explain failures. The next run retries them; the owner can run `/implement-issue <N>` to dig in.
 
 ## Never
 
