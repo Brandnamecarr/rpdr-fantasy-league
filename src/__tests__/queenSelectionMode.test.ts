@@ -5,6 +5,7 @@ import { createLeague } from '../controllers/league.controller';
 import { addUserToLeague, requestToJoinLeague } from '../controllers/leagueOps.controller';
 import { approveJoinRequest } from '../services/leagueOps.service';
 import { isOverFreeLeagueLimit } from '../services/subscription.service';
+import { resolveJoinRequestNotifications } from '../services/notification.service';
 
 jest.mock('../db/prisma.client', () => ({
     __esModule: true,
@@ -18,6 +19,7 @@ jest.mock('../db/prisma.client', () => ({
         },
         activeSeasons: { findFirst: jest.fn() },
         bracket: { findMany: jest.fn() },
+        queen: { findMany: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
@@ -25,7 +27,7 @@ jest.mock('../util/logger/LoggerImpl', () => ({
     default: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 jest.mock('../services/subscription.service', () => ({ isOverFreeLeagueLimit: jest.fn() }));
-jest.mock('../services/notification.service', () => ({ makeNewNotification: jest.fn() }));
+jest.mock('../services/notification.service', () => ({ makeNewNotification: jest.fn(), resolveJoinRequestNotifications: jest.fn() }));
 
 type M = jest.Mock;
 const db = prisma as unknown as {
@@ -36,6 +38,7 @@ const db = prisma as unknown as {
     leagueJoinRequest: Record<'findFirst' | 'findUnique' | 'create' | 'updateMany' | 'findUniqueOrThrow', M>;
     activeSeasons: { findFirst: M };
     bracket: { findMany: M };
+    queen: { findMany: M };
 };
 
 const OWNER = 'OWNER@X.COM';
@@ -104,6 +107,8 @@ beforeEach(() => {
     db.leagueJoinRequest.findFirst.mockResolvedValue(null);
     db.activeSeasons.findFirst.mockResolvedValue({ franchise: 'USA', season: 19, isUsingBrackets: false });
     db.bracket.findMany.mockResolvedValue([]);
+    db.queen.findMany.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
+        where.name.in.map(name => ({ name })));
 });
 
 describe('createLeague queenSelectionMode', () => {
@@ -222,5 +227,7 @@ describe('MANUAL leagues register without queens', () => {
 
         expect(db.roster.create).toHaveBeenCalledTimes(1);
         expect(db.roster.create.mock.calls[0][0].data).toMatchObject({ username: JOINER, queens: [] });
+        // The owner's "wants to join" notification is closed server-side, whatever route approved it.
+        expect(resolveJoinRequestNotifications).toHaveBeenCalledWith(7);
     });
 });

@@ -25,6 +25,7 @@ jest.mock('../db/prisma.client', () => ({
         notification: { create: jest.fn() },
         activeSeasons: { findFirst: jest.fn() },
         bracket: { findMany: jest.fn() },
+        queen: { findMany: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
@@ -42,6 +43,7 @@ const db = prisma as unknown as {
     notification: { create: jest.Mock };
     activeSeasons: { findFirst: jest.Mock };
     bracket: { findMany: jest.Mock };
+    queen: { findMany: jest.Mock };
 };
 
 const league = (overrides: Partial<League> = {}): League => ({
@@ -98,6 +100,8 @@ describe('the 1-league free-tier cap is lifted', () => {
         db.notification.create.mockImplementation(({ data }) => Promise.resolve(data));
         db.league.update.mockResolvedValue({});
         db.activeSeasons.findFirst.mockResolvedValue(null);
+        db.queen.findMany.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
+            where.name.in.map(name => ({ name })));
     });
 
     const expectNoCap = (res: { status: jest.Mock; json: jest.Mock }) => {

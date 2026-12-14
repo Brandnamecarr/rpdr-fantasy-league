@@ -28,8 +28,6 @@ export const getAllActiveNotifs = async (email: string) => {
     });
 };
 
-export const getAllNotifications = () => prisma.notification.findMany();
-
 // Doc: Fetches a single notification by its notifId — used by updateNotifStatus's controller to
 // Doc: verify ownership (destination === requester) before allowing the status update.
 // Doc: Args: notifId (number) - The notification ID to look up
@@ -37,8 +35,23 @@ export const getAllNotifications = () => prisma.notification.findMany();
 export const getById = (notifId: number) =>
     prisma.notification.findUnique({ where: { notifId } });
 
-export const getAllActiveNotifications = () =>
-    prisma.notification.findMany({ where: { resolved: false } });
+// Doc: Marks the owner's JOIN_REQUEST_RECEIVED notification(s) for a join request resolved, once the request is
+// Doc: approved or denied by any route. Best effort: a failure is logged and never undoes the approval or denial.
+// Doc: Args: joinRequestId (number) - The LeagueJoinRequest.id the notifications point at
+// Doc: Returns: Promise<number> - How many notifications were resolved (0 on error)
+export const resolveJoinRequestNotifications = async (joinRequestId: number) => {
+    try {
+        const { count } = await prisma.notification.updateMany({
+            where: { joinRequestId, type: NotificationType.JOIN_REQUEST_RECEIVED, resolved: false },
+            data: { resolved: true },
+        });
+        logger.debug('Notification.Service.ts: resolveJoinRequestNotifications() - resolved', {joinRequestId, count});
+        return count;
+    } catch(error) {
+        logger.error('Notification.Service.ts: resolveJoinRequestNotifications() - failed', {joinRequestId, error});
+        return 0;
+    }
+};
 
 // Doc: Creates a new notification record in the database.
 // Doc: Args: source (string) - The sender/source of the notification, dest (string) - The destination email address, content (string) - The notification message content,
