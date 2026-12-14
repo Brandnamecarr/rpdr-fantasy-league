@@ -125,7 +125,7 @@ export interface DatabaseRestoreInput {
 export type StepStatus = 'pending' | 'running' | 'success' | 'failed';
 export type OverallStatus = 'running' | 'completed' | 'failed';
 
-// Doc: In-memory state for one step of a running/completed workflow execution.
+// Doc: State of one step of a running/completed workflow execution.
 export interface StepState {
     name: string;
     status: StepStatus;
@@ -134,7 +134,7 @@ export interface StepState {
     result?: string;
 }
 
-// Doc: In-memory state for a workflow execution, keyed by executionId in workflow.service.ts.
+// Doc: State of a workflow execution, stored in the WorkflowExecution table keyed by executionId (#123).
 export interface ExecutionState {
     workflowName: string;
     steps: StepState[];

@@ -12,18 +12,18 @@
 
 - **A league is identified by `(franchise, season, leagueName)`**, not by name alone (#116): the same name can exist in another season. Every lookup of a league, its rosters or its join requests must filter by all three (or by `League.id`). Routes that find a league by name use `readLeagueKey()` (`src/util/league/leagueKey.ts`) and return 400 without all three.
 - There are no foreign keys between leagues, rosters, queens and users; they're joined by strings. Renaming a queen or user doesn't cascade. See [data-model.md](data-model.md).
-- **Archiving a season (setting it `INACTIVE`) can't be undone** and deletes that season's fan surveys for good.
+- **Archiving a season can't be undone.** Only `POST /admin/closeSeason` does it (#122). Fan surveys are kept in the history tables (#120), but the season's episodes can no longer be rescored.
 - The Prisma enum `ActivityStatus` includes `UPCOMING`; the web's copy doesn't.
 
 ## Scoring
 
-- `weeklyUpdate` placement points overwrite each other rather than adding up (see [domain.md](domain.md#scoring)). Rerunning it for the same episode is **refused with 409** and writes nothing (#108): an episode that already has an `EpisodeResult` counts as scored. To rescore an episode you have to remove its `EpisodeResult` row and undo the points by hand; there is no correction route yet.
+- `weeklyUpdate` placement points overwrite each other rather than adding up (see [domain.md](domain.md#scoring)). Rerunning it for the same episode is **refused with 409** and writes nothing (#108): an episode that already has an `EpisodeResult` counts as scored. To fix a wrongly scored episode use `POST /admin/rescoreEpisode` (#148). Episodes scored before #148 have no `EpisodeRosterScore` rows, so rescoring them returns 409. Rescoring replaces the episode's points exactly, but where a roster's total hit the 0 floor in a later episode, the result can differ from a first-time scoring.
 - `weeklySurvey` is refused with 409 for an episode that already has a `WeeklySurveyResult` row (#147).
-- `endOfSeasonUpdate` doesn't set the season `INACTIVE`; that's a separate admin step.
+- Ending a season is two admin steps (#122): `endOfSeasonUpdate` after the finale airs, then **Close season** (`POST /admin/closeSeason`) once the finale poll closes. Close season refuses to run before step 1, and scores the finale poll before it archives. `endOfSeasonUpdate` itself isn't guarded against a rerun.
 
 ## Runtime
 
-- Only run **one server instance**. The survey scheduler and the in-memory workflow status map are per process.
+- A workflow run lives in the process that started it. If that process stops mid-run (a redeploy), its `WorkflowExecution` row stays `running` until it is pruned after 7 days.
 - The admin Logs tab reads the container's own `logs/app.log`. Logs from before a redeploy or from other tasks aren't there; use CloudWatch for those.
 - `/subscription/webhook` needs an `express.raw()` parser mounted **before** `express.json()` in `app.ts`. While subscriptions are shelved (#159), the parser and the `/subscription` mount are both commented out. Restore them together.
 - Stripe isn't integrated. `subscription.service.ts` mentions `.claude/plans/subscription-payment-design.md`, but **that file no longer exists**.

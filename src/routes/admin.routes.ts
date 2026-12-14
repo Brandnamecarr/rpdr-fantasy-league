@@ -13,12 +13,16 @@ router.get('/dump',                protectAdmin, adminController.dumpDatabase);
 router.post('/dump',               protectAdmin, adminController.restoreDatabase);
 router.post('/restoreFromBackup',  protectAdmin, adminController.restoreDatabaseFromBackup);
 
-// Season finale
-router.post('/computeSeasonFinale', protectAdmin, adminController.computeSeasonFinale);
+// End of season, in order (#122): 1. endOfSeasonUpdate after the finale airs; 2. closeSeason once the finale poll closes
 router.post('/endOfSeasonUpdate',   protectAdmin, adminController.endOfSeasonUpdate);
+router.post('/closeSeason',         protectAdmin, adminController.closeSeason);
+// Scores the finale poll on its own; closeSeason does this too, and each scores it at most once
+router.post('/computeSeasonFinale', protectAdmin, adminController.computeSeasonFinale);
 
 // Weekly update (admin-keyed)
 router.post('/weeklyUpdate',       protectAdmin, adminController.adminWeeklyUpdate);
+// Rescore an episode that was scored wrongly (#148)
+router.post('/rescoreEpisode',     protectAdmin, adminController.rescoreEpisode);
 
 // User management
 router.get('/users',               protectAdmin, adminController.getAllUsers);

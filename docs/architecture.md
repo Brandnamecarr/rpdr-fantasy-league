@@ -46,7 +46,7 @@ Services signal business-rule failures by **throwing string error codes** (e.g. 
 | `protect` | The user JWT, from `Authorization: Bearer <JWT>` (iOS, scripts) or the `rpdr_session` httpOnly cookie (web). The JWT is signed with `JWT_SECRET`, expires after **1h**, and carries `{id, email}`. The decoded payload goes on `req.user` (`AuthRequest`). With `X-RPDR-As-Admin` and a valid admin session cookie, `req.user` is the first `ADMIN_EMAIL` account instead. | Most routers, via `router.use(protect)` |
 | `protectAdmin` | `Authorization: Bearer <ADMIN_API_KEY>` (a static key that never expires), or the `rpdr_admin_session` httpOnly cookie from `POST /admin/session` (30 minutes). | `/admin/*`, `/users/setAdmin` |
 | `isAdminEmail()` | Checks the email against the `ADMIN_EMAIL` comma-separated allowlist, case-insensitively. | Admin-only checks inside notification handlers. `GET /admin/getJwt` mints a JWT for the first allowlisted user. |
-| `User.isAdmin` | A database flag set through `POST /users/setAdmin`. | `updateSeason` checks it before allowing a status change to `INACTIVE`. |
+| `User.isAdmin` | A database flag set through `POST /users/setAdmin`. | `requireAdmin` (below). |
 
 **`requireAdmin`** (in `TokenManager.ts`) combines the last two: mount it after `protect`, and it lets the caller through if their JWT email is allowlisted (`isAdminEmail`) **or** their `User.isAdmin` flag is set. Otherwise it returns 403. Use it for any JWT route that changes shared data (scoring, surveys, queens, seasons) or lists users. The admin panel's `/admin/getJwt` token passes it.
 
@@ -58,12 +58,10 @@ The JWT comes from `POST /users/auth` (log in) or `POST /users/create` (sign up)
 - **Cookie flags:** `HttpOnly`, `Path=/`, `Secure` in production. `AUTH_COOKIE_SAMESITE` sets `SameSite`: `lax` (default) when the web app and the API share a site (for example `app.example.com` and `api.example.com`), or `none` when they're on different sites (which forces `Secure`).
 - `GET /admin/getJwt` still mints a JWT for scripts; the web admin panel uses `X-RPDR-As-Admin` instead.
 
-## Background work (in-process, single instance)
+## Background work (safe on several instances, #123)
 
-- **Survey scheduler** (`util/server/surveyScheduler.ts`): a `setInterval` that runs every 10 minutes and computes fan surveys that have closed.
-- **Workflows** (`services/workflow.service.ts`): when an admin triggers one with `POST /admin/workflows/execute`, it runs in the background. Its steps run in order, and the first failure stops the rest. Live status lives in an **in-memory Map** that's cleared 10 minutes after the workflow finishes. The admin UI polls `GET /admin/workflows/status/:executionId`, and only the final result is written to `WorkflowExecutionResults`.
-
-Both of these assume **one running server**. A second Fargate task would run its own scheduler and wouldn't see the first task's workflow status.
+- **Survey scheduler** (`util/server/surveyScheduler.ts`): a `setInterval` on every instance, every 10 minutes. Each tick first takes the `surveyScheduler` lease (`util/jobs/jobLease.ts`, a `JobLease` row with a 15-minute expiry renewed by its holder), so only one instance runs it. The holder computes fan surveys that have closed and prunes `WorkflowExecution` rows older than 7 days. If the holder stops, another instance takes over within 15 minutes. `computeFanSurvey` also claims each survey (`computed` false to true) in the same transaction as its point writes, so a survey is never scored twice, even by the manual route racing the scheduler.
+- **Workflows** (`services/workflow.service.ts`): when an admin triggers one with `POST /admin/workflows/execute`, it runs in the background on the instance that received the request. Its steps run in order, and the first failure stops the rest. Its status is written to the `WorkflowExecution` table after every step, so `GET /admin/workflows/status/:executionId` works on any instance. The final result is also written to `WorkflowExecutionResults`.
 
 ## Logging
 

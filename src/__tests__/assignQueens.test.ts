@@ -14,6 +14,7 @@ jest.mock('../db/prisma.client', () => ({
         roster: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
         queen: { findMany: jest.fn(), updateMany: jest.fn() },
         episodeResult: { findUnique: jest.fn(), create: jest.fn() },
+        episodeRosterScore: { create: jest.fn() },
         activeSeasons: { findFirst: jest.fn() },
         bracket: { findFirst: jest.fn(), findMany: jest.fn() },
     },

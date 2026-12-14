@@ -12,8 +12,9 @@ jest.mock('../db/prisma.client', () => ({
         roster: { findMany: jest.fn(), update: jest.fn() },
         queen: { updateMany: jest.fn() },
         episodeResult: { findUnique: jest.fn(), create: jest.fn() },
+        episodeRosterScore: { create: jest.fn() },
         weeklySurveyResult: { create: jest.fn() },
-        fanSurvey: { findUnique: jest.fn(), update: jest.fn() },
+        fanSurvey: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
         fanSurveyData: { findMany: jest.fn() },
         bracket: { findFirst: jest.fn() },
     },
@@ -31,7 +32,8 @@ const db = prisma as unknown as {
     queen: { updateMany: M };
     episodeResult: Record<'findUnique' | 'create', M>;
     weeklySurveyResult: { create: M };
-    fanSurvey: Record<'findUnique' | 'update', M>;
+    episodeRosterScore: { create: M };
+    fanSurvey: Record<'findUnique' | 'update' | 'updateMany', M>;
     fanSurveyData: { findMany: M };
     bracket: { findFirst: M };
 };
@@ -62,6 +64,7 @@ beforeEach(() => {
         typeof arg === 'function' ? (arg as (tx: unknown) => unknown)(db) : Promise.all(arg as unknown[]));
     db.roster.findMany.mockResolvedValue([roster]);
     db.roster.update.mockImplementation(async ({ where }: { where: { recordId: number } }) => ({ ...roster, recordId: where.recordId }));
+    db.fanSurvey.updateMany.mockResolvedValue({ count: 1 });
 });
 
 describe('weeklyUpdate rerun guard (#108)', () => {
@@ -192,6 +195,14 @@ describe('computeFanSurvey typed result (#121)', () => {
         expect(await computeFanSurvey('USA', 19, 3)).toEqual({ status: 'no_rosters' });
     });
 
+    it('returns already_computed when another caller claimed the survey first (#123)', async () => {
+        db.fanSurvey.findUnique.mockResolvedValue({ id: 1, computed: false });
+        db.fanSurveyData.findMany.mockResolvedValue([vote]);
+        db.fanSurvey.updateMany.mockResolvedValue({ count: 0 });
+        expect(await computeFanSurvey('USA', 19, 3)).toEqual({ status: 'already_computed' });
+        expect(db.roster.update).not.toHaveBeenCalled();
+    });
+
     it('returns computed with the rosters, marks the survey, and the route answers 201', async () => {
         db.fanSurvey.findUnique.mockResolvedValue({ id: 1, computed: false });
         db.fanSurveyData.findMany.mockResolvedValue([vote]);
@@ -199,7 +210,8 @@ describe('computeFanSurvey typed result (#121)', () => {
         const result = await computeFanSurvey('USA', 19, 3);
         expect(result.status).toBe('computed');
         expect(result.status === 'computed' && result.rosters).toHaveLength(1);
-        expect(db.fanSurvey.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { computed: true } });
+        // The claim and the roster updates share one transaction (#123).
+        expect(db.fanSurvey.updateMany).toHaveBeenCalledWith({ where: { id: 1, computed: false }, data: { computed: true } });
 
         const res = await call();
         expect(res.status).toHaveBeenCalledWith(201);
