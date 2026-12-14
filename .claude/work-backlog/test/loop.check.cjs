@@ -39,7 +39,7 @@ function world({ lists, live = { league: true, web: true }, onSpawn }) {
       inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
       spawns.push({ repo: repo.short, n, path: repo.path, opts });
       await new Promise((r) => setImmediate(r));
-      const res = onSpawn ? onSpawn({ repo, n, journals, prs, deps }) : { exitCode: 0, timedOut: false };
+      const res = onSpawn ? onSpawn({ repo, n, journals, prs, deps, opts }) : { exitCode: 0, timedOut: false };
       inFlight--;
       return res;
     },
@@ -145,6 +145,39 @@ test('stopped by owner marks the issue failed with a log line', async () => {
   const text = w.journals.get('AI/issue-files/league-1.md');
   assert.strictEqual(J.parseJournal(text).header.Status, 'failed');
   assert.match(text, /orchestrator: stopped by owner/);
+});
+
+test('while an issue runs, poll prints new journal log lines as progress', async () => {
+  const w = world({
+    lists: [{ league: [1] }, { league: [] }],
+    onSpawn: ({ deps, opts }) => {
+      const p = 'AI/issue-files/league-1.md';
+      deps.writeJournal(p, J.appendLine(deps.readJournal(p), 'Logs', 'designer', 'design written'));
+      assert.strictEqual(opts.poll(), false);
+      deps.writeJournal(p, J.appendLine(deps.readJournal(p), 'Logs', 'implementer', 'step 1 done'));
+      deps.writeJournal(p, J.appendLine(deps.readJournal(p), 'Logs', 'orchestrator', 'noise'));
+      opts.poll();
+      opts.poll(); // nothing new: prints nothing
+      return { exitCode: 1 };
+    },
+  });
+  await runLoop(w.deps, { config: CONFIG });
+  const progress = w.lines.filter((l) => l.startsWith('…'));
+  assert.deepStrictEqual(progress, ['… league#1 designer: design written', '… league#1 implementer: step 1 done']);
+});
+
+test('poll returns true once a stop is requested, so the issue is killed at once', async () => {
+  let stop = false;
+  let polled;
+  const w = world({
+    lists: [{ league: [1, 2] }],
+    onSpawn: ({ opts }) => { stop = true; polled = opts.poll(); return { exitCode: null, stoppedByOwner: true }; },
+  });
+  w.deps.shouldStop = () => stop;
+  const { rows } = await runLoop(w.deps, { config: CONFIG });
+  assert.strictEqual(polled, true);
+  assert.strictEqual(w.spawns.length, 1);
+  assert.match(rows[0].result, /stopped by owner/);
 });
 
 test('killTree uses taskkill /T /F on win32', () => {

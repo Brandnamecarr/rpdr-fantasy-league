@@ -67,6 +67,7 @@ function outcome({ journal, hasOpenPr, timedOut }) {
 function eventLine(kind, { ref, title, url, minutes, reason, journalPath } = {}) {
   switch (kind) {
     case 'start': return `▶ ${ref} started: ${title}`;
+    case 'progress': return `… ${ref} ${reason}`;
     case 'pr': return `✔ ${ref} → ${url} (${minutes}m)`;
     case 'partial': return `✔ ${ref} → ${url} (${minutes}m), web side still to do (${journalPath})`;
     case 'needs': return `⏸ ${ref} needs you: ${reason} (${journalPath})`;

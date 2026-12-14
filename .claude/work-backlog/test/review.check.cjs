@@ -86,16 +86,15 @@ test('SIGTERM, SIGBREAK and exit kill the running issue', () => {
   }
 });
 
-test('SIGINT once only stops; twice kills', () => {
+test('SIGINT stops the run and kills the issue in progress at once', () => {
   const proc = new EventEmitter();
   proc.stdout = { write() {} };
   let killed = 0;
   const stopState = { stop: false, killCurrent: () => { killed++; } };
   installSignalHandlers(proc, stopState);
   proc.emit('SIGINT');
-  assert.strictEqual(killed, 0);
-  proc.emit('SIGINT');
   assert.strictEqual(killed, 1);
+  assert.strictEqual(stopState.stop, true);
 });
 
 test('repoLive needs the skill on origin/main and in the local checkout', () => {
