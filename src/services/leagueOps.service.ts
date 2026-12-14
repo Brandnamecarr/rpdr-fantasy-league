@@ -278,7 +278,7 @@ export const isQueensAbsentOrEmpty = (queens: unknown): boolean =>
     queens === undefined || (Array.isArray(queens) && queens.length === 0);
 
 // Doc: Checks an OPEN-mode queen pick against the league's maxQueensPerTeam, which is the exact number to pick (#56).
-// Doc: Regular season: exactly queensPerTeam distinct queens. Bracket season: exactly queensPerTeam from every bracket,
+// Doc: Regular season: exactly queensPerTeam distinct queens, each a queen of that franchise and season. Bracket season: exactly queensPerTeam from every bracket,
 // Doc: and no queen outside the brackets (so the total is queensPerTeam × bracket count).
 // Doc: Returns: Promise<string | null> - an error message, or null when the pick is valid
 export const validateQueenSelection = async (franchise: string, season: number, queensPerTeam: number, queens: unknown): Promise<string | null> => {
@@ -293,6 +293,13 @@ export const validateQueenSelection = async (franchise: string, season: number, 
     if (!activeSeason?.isUsingBrackets) {
         if (queens.length !== queensPerTeam) {
             return `Must select exactly ${queensPerTeam} queens (selected ${queens.length})`;
+        }
+        // Doc: Every name must be a queen of this franchise and season, or any made-up name would be accepted.
+        const found = await prisma.queen.findMany({ where: { franchise, season, name: { in: queens } }, select: { name: true } });
+        const known = new Set(found.map(q => q.name));
+        const unknown = queens.filter(q => !known.has(q));
+        if (unknown.length > 0) {
+            return `Unknown queen(s) for ${franchise} season ${season}: ${unknown.join(', ')}`;
         }
         return null;
     }
@@ -661,6 +668,8 @@ export const approveJoinRequest = async (requestId: number, rawRequestingEmail: 
         return { updatedRequest, roster };
     });
 
+    // Doc: Close the owner's "wants to join" notification, whichever route approved or denied the request.
+    await notificationService.resolveJoinRequestNotifications(request.id);
     await notificationService.makeNewNotification(
         'SERVER', request.requester, `Your request to join "${league.leagueName}" has been approved!`,
         NotificationType.JOIN_REQUEST_APPROVED, request.id,
@@ -716,6 +725,8 @@ export const denyJoinRequest = async (requestId: number, rawRequestingEmail: str
         return tx.leagueJoinRequest.findUniqueOrThrow({ where: { id: requestId } });
     });
 
+    // Doc: Close the owner's "wants to join" notification, whichever route approved or denied the request.
+    await notificationService.resolveJoinRequestNotifications(request.id);
     await notificationService.makeNewNotification(
         'SERVER', request.requester, `Your request to join "${league.leagueName}" has been denied.`,
         NotificationType.JOIN_REQUEST_DENIED, request.id,

@@ -12,11 +12,9 @@ export const getUserNotifs = async (req: AuthRequest<GetNotifsForEmailBody>, res
     const requesterEmail = req.user?.email;
     logger.debug('Notification.Controller.ts: getting allUserNotifs for: ', {requesterEmail});
     try {
-        // Doc: Non-admins may only look up their own notifications — the JWT-derived requesterEmail
+        // Doc: Everyone, admins included, sees only their own notifications — the JWT-derived requesterEmail
         // Doc: is used for the lookup, not the body's email, to prevent IDOR.
-        const response = isAdminEmail(requesterEmail)
-            ? await notifService.getAllNotifications()
-            : await notifService.getAllByUser(requesterEmail ?? '');
+        const response = await notifService.getAllByUser(requesterEmail ?? '');
         logger.debug('Notification.Controller.ts: returning user notifications', {count: response?.length});
         res.status(200).json(response);
     } catch(error) {
@@ -33,11 +31,9 @@ export const getAllActiveNotifs = async (req: AuthRequest<GetNotifsForEmailBody>
     logger.debug('Notification.Controller.ts: getAllActiveNotifs() - request received', {requesterEmail});
 
     try {
-        // Doc: Non-admins may only look up their own active notifications — the JWT-derived
+        // Doc: Everyone, admins included, sees only their own active notifications — the JWT-derived
         // Doc: requesterEmail is used for the lookup, not the body's email, to prevent IDOR.
-        const response = isAdminEmail(requesterEmail)
-            ? await notifService.getAllActiveNotifications()
-            : await notifService.getAllActiveNotifs(requesterEmail ?? '');
+        const response = await notifService.getAllActiveNotifs(requesterEmail ?? '');
         logger.debug('Notification.Controller.ts: getAllActiveNotifs() - returning active notifications', {requesterEmail, count: response?.length});
         res.status(200).json(response);
     } catch(error) {

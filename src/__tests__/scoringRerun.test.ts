@@ -22,7 +22,7 @@ jest.mock('../util/logger/LoggerImpl', () => ({
     __esModule: true,
     default: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
-jest.mock('../services/notification.service', () => ({ makeNewNotification: jest.fn() }));
+jest.mock('../services/notification.service', () => ({ makeNewNotification: jest.fn(), resolveJoinRequestNotifications: jest.fn() }));
 
 type M = jest.Mock;
 const db = prisma as unknown as {

@@ -17,13 +17,14 @@ jest.mock('../db/prisma.client', () => ({
         leagueJoinRequest: { findUnique: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
         activeSeasons: { findFirst: jest.fn() },
         bracket: { findMany: jest.fn() },
+        queen: { findMany: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
     __esModule: true,
     default: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
-jest.mock('../services/notification.service', () => ({ makeNewNotification: jest.fn() }));
+jest.mock('../services/notification.service', () => ({ makeNewNotification: jest.fn(), resolveJoinRequestNotifications: jest.fn() }));
 
 type M = jest.Mock;
 const db = prisma as unknown as {
@@ -33,6 +34,7 @@ const db = prisma as unknown as {
     leagueJoinRequest: Record<'findUnique' | 'updateMany' | 'findUniqueOrThrow', M>;
     activeSeasons: { findFirst: M };
     bracket: { findMany: M };
+    queen: { findMany: M };
 };
 
 const CALLER = 'CALLER@X.COM';
@@ -70,6 +72,8 @@ beforeEach(() => {
     db.roster.create.mockImplementation(async ({ data }: { data: object }) => ({ recordId: 9, ...data }));
     db.activeSeasons.findFirst.mockResolvedValue({ isUsingBrackets: false });
     db.bracket.findMany.mockResolvedValue([]);
+    db.queen.findMany.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
+        where.name.in.map(name => ({ name })));
 });
 
 describe('identity comes from the JWT (#105)', () => {
@@ -121,6 +125,14 @@ describe('maxQueensPerTeam is the exact queen count (#56)', () => {
         expect(await validateQueenSelection('USA', 19, 3, ['A', 'B', 'C'])).toBeNull();
         expect(await validateQueenSelection('USA', 19, 3, ['A', 'B'])).toMatch(/exactly 3/);
         expect(await validateQueenSelection('USA', 19, 3, ['A', 'B', 'C', 'D'])).toMatch(/exactly 3/);
+    });
+
+    it('regular season: rejects names that are not queens of that franchise and season', async () => {
+        db.queen.findMany.mockResolvedValue([{ name: 'A' }, { name: 'B' }]);
+        expect(await validateQueenSelection('USA', 19, 3, ['A', 'B', 'Not A Queen'])).toMatch(/Unknown queen\(s\) for USA season 19: Not A Queen/);
+        expect(db.queen.findMany).toHaveBeenCalledWith(expect.objectContaining({
+            where: { franchise: 'USA', season: 19, name: { in: ['A', 'B', 'Not A Queen'] } },
+        }));
     });
 
     it('rejects duplicate queens and non-lists', async () => {
