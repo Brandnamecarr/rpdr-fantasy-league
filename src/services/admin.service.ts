@@ -26,6 +26,10 @@ export const TABLE_REGISTRY: Record<string, { fetchAll: () => Promise<Record<str
     episodeResults:         { fetchAll: () => prisma.episodeResult.findMany() },
     weeklySurveyResults:    { fetchAll: () => prisma.weeklySurveyResult.findMany() },
     workflowExecutionResults: { fetchAll: () => prisma.workflowExecutionResults.findMany() },
+    workflowExecutions:     { fetchAll: () => prisma.workflowExecution.findMany() },
+    episodeRosterScores:    { fetchAll: () => prisma.episodeRosterScore.findMany() },
+    fanSurveyHistory:       { fetchAll: () => prisma.fanSurveyHistory.findMany() },
+    fanSurveyDataHistory:   { fetchAll: () => prisma.fanSurveyDataHistory.findMany() },
 };
 
 // Doc: The dropdown's table list — sorted names from TABLE_REGISTRY.
@@ -49,7 +53,8 @@ interface RestoreContext {
 interface DumpTableEntry<K extends keyof DatabaseDumpTables, M extends Prisma.ModelName> {
     key: K;
     model: M;
-    idColumn: string;
+    // Null for a table whose primary key isn't an autoincrement column (no sequence to reset).
+    idColumn: string | null;
     fetchAll: () => Promise<DatabaseDumpTables[K]['records']>;
     wipe: () => Prisma.PrismaPromise<Prisma.BatchPayload>;
     // Inserts this table's records from a restore payload. A missing key restores the table empty.
@@ -62,7 +67,7 @@ interface DumpTableEntry<K extends keyof DatabaseDumpTables, M extends Prisma.Mo
 const dumpTable = <K extends keyof DatabaseDumpTables, M extends Prisma.ModelName>(spec: {
     key: K;
     model: M;
-    idColumn: string;
+    idColumn: string | null;
     fetchAll: () => Promise<DatabaseDumpTables[K]['records']>;
     wipe: () => Prisma.PrismaPromise<Prisma.BatchPayload>;
     insert: (records: DatabaseDumpTables[K]['records'], ctx: RestoreContext) => Promise<unknown>;
@@ -184,6 +189,24 @@ const DUMP_TABLES = [
         insert: (records) => prisma.episodeResult.createMany({ data: records }),
     }),
     dumpTable({
+        key: 'episodeRosterScores', model: 'EpisodeRosterScore', idColumn: 'id',
+        fetchAll: () => prisma.episodeRosterScore.findMany(),
+        wipe: () => prisma.episodeRosterScore.deleteMany(),
+        insert: (records) => prisma.episodeRosterScore.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'fanSurveyHistory', model: 'FanSurveyHistory', idColumn: 'id',
+        fetchAll: () => prisma.fanSurveyHistory.findMany(),
+        wipe: () => prisma.fanSurveyHistory.deleteMany(),
+        insert: (records) => prisma.fanSurveyHistory.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'fanSurveyDataHistory', model: 'FanSurveyDataHistory', idColumn: 'id',
+        fetchAll: () => prisma.fanSurveyDataHistory.findMany(),
+        wipe: () => prisma.fanSurveyDataHistory.deleteMany(),
+        insert: (records) => prisma.fanSurveyDataHistory.createMany({ data: records }),
+    }),
+    dumpTable({
         key: 'weeklySurveyResults', model: 'WeeklySurveyResult', idColumn: 'id',
         fetchAll: () => prisma.weeklySurveyResult.findMany(),
         wipe: () => prisma.weeklySurveyResult.deleteMany(),
@@ -194,6 +217,20 @@ const DUMP_TABLES = [
         fetchAll: () => prisma.workflowExecutionResults.findMany(),
         wipe: () => prisma.workflowExecutionResults.deleteMany(),
         insert: (records) => prisma.workflowExecutionResults.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'workflowExecutions', model: 'WorkflowExecution', idColumn: null,
+        fetchAll: () => prisma.workflowExecution.findMany(),
+        wipe: () => prisma.workflowExecution.deleteMany(),
+        insert: (records) => prisma.workflowExecution.createMany({
+            data: records.map((r) => ({ ...r, steps: r.steps as Prisma.InputJsonValue })),
+        }),
+    }),
+    dumpTable({
+        key: 'jobLeases', model: 'JobLease', idColumn: null,
+        fetchAll: () => prisma.jobLease.findMany(),
+        wipe: () => prisma.jobLease.deleteMany(),
+        insert: (records) => prisma.jobLease.createMany({ data: records }),
     }),
 ] as const;
 
@@ -254,6 +291,7 @@ export const restoreDatabaseFromDump = async (tables: RestoreDatabaseBody['table
     // Reset auto-increment sequences so the next insert doesn't collide with restored IDs.
     // Identifiers come only from the hardcoded DUMP_TABLES list, never from the request.
     for (const t of DUMP_TABLES) {
+        if (!t.idColumn) continue;
         await prisma.$executeRaw(Prisma.sql`SELECT setval(pg_get_serial_sequence(${`"${t.model}"`}, ${t.idColumn}), COALESCE((SELECT MAX(${Prisma.raw(`"${t.idColumn}"`)}) FROM ${Prisma.raw(`"${t.model}"`)}), 1))`);
     }
 

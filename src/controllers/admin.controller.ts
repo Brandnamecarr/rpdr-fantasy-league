@@ -157,6 +157,43 @@ export const adminWeeklyUpdate = async (req: Request, res: Response) => {
     }
 };
 
+// Doc: Rescores an episode that was scored wrongly, from corrected results (#148). Same body as weeklyUpdate.
+// Doc: Body: { franchise, season, episode, maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, lipSyncWinner, eliminated, bracketName? }
+// Doc: 200 with the changed rosters; 404 if the episode was never scored; 409 if it was scored before rescoring existed.
+// Doc: Routes: POST /admin/rescoreEpisode (protectAdmin, the web admin panel) and POST /leagueOps/rescoreEpisode (requireAdmin).
+export const rescoreEpisode = async (req: Request, res: Response) => {
+    const { franchise, season, episode, maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, lipSyncWinner, eliminated, bracketName } = req.body ?? {};
+
+    if (!franchise || !Number(season) || !Number(episode)) {
+        return res.status(400).json({ Error: 'franchise, season, and episode are required' });
+    }
+    const lists = { maxiWinner, miniWinner, topQueens, safeQueens, bottomQueens, lipSyncWinner, eliminated };
+    for (const [name, value] of Object.entries(lists)) {
+        if (value !== undefined && !(Array.isArray(value) && value.every(v => typeof v === 'string'))) {
+            return res.status(400).json({ Error: `${name} must be a list of queen names` });
+        }
+    }
+
+    logger.info('Admin.Controller.ts: rescoreEpisode() - request received', { franchise, season, episode, bracketName });
+    try {
+        const rosters = await leagueOpsService.rescoreEpisode(String(franchise), Number(season), Number(episode), {
+            maxiWinner: maxiWinner ?? [], isSnatchGame: isSnatchGame === true, miniWinner: miniWinner ?? [],
+            topQueens: topQueens ?? [], safeQueens: safeQueens ?? [], bottomQueens: bottomQueens ?? [],
+            lipSyncWinner: lipSyncWinner ?? [], eliminated: eliminated ?? [], bracketName,
+        });
+        return res.status(200).json({ updatedRosters: rosters.length, rosters });
+    } catch (error) {
+        if (error instanceof leagueOpsService.EpisodeNotScoredError) {
+            return res.status(404).json({ Error: error.message });
+        }
+        if (error instanceof leagueOpsService.RescoreUnavailableError) {
+            return res.status(409).json({ Error: error.message });
+        }
+        logger.error('Admin.Controller.ts: rescoreEpisode() - failed', { error });
+        return res.status(500).json({ Error: 'Error rescoring episode' });
+    }
+};
+
 // Doc: Returns active seasons for the admin panel season selector.
 // Doc: Route: GET /admin/activeSeasons
 export const getAdminActiveSeasons = async (_req: Request, res: Response) => {
@@ -345,6 +382,9 @@ export const computeSeasonFinale = async (req: Request, res: Response) => {
         logger.info('Admin.Controller.ts: computeSeasonFinale() - points applied', { updatedRosters: results.length, franchise, season });
         return res.status(200).json({ updatedRosters: results.length, rosters: results });
     } catch (error) {
+        if (error instanceof leagueOpsService.AlreadyAppliedError) {
+            return res.status(409).json({ Error: error.message });
+        }
         logger.error('Admin.Controller.ts: computeSeasonFinale() - unexpected error', { error });
         return res.status(500).json({ Error: 'Error computing season finale results' });
     }
@@ -383,6 +423,30 @@ export const endOfSeasonUpdate = async (req: Request, res: Response) => {
     }
 };
 
+// Doc: Close season (#122): scores the finale poll (if not already scored), archives the season's leagues, rosters
+// Doc: and fan surveys, and sets it INACTIVE, all in one transaction. Irreversible. The second end-of-season step:
+// Doc: refused with 409 until POST /admin/endOfSeasonUpdate has run for the season, and once the season is INACTIVE.
+// Doc: Body: { franchise: string, season: number }
+// Doc: 200 { finale: 'scored' | 'already_scored' | 'no_responses' | 'no_rosters', archivedLeagues, archivedRosters, archivedSurveys, archivedSurveyResponses }
+// Doc: Route: POST /admin/closeSeason  (protected by protectAdmin)
+export const closeSeason = async (req: Request, res: Response) => {
+    const { franchise, season } = req.body ?? {};
+    if (!franchise || !Number(season)) {
+        return res.status(400).json({ Error: 'franchise and season are required' });
+    }
+    logger.info('Admin.Controller.ts: closeSeason() - request received', { franchise, season });
+    try {
+        const result = await leagueOpsService.closeSeason(String(franchise), Number(season));
+        return res.status(200).json(result);
+    } catch (error) {
+        if (error instanceof leagueOpsService.CloseSeasonError) {
+            return res.status(error.status).json({ Error: error.message });
+        }
+        logger.error('Admin.Controller.ts: closeSeason() - failed, nothing was archived', { error, franchise, season });
+        return res.status(500).json({ Error: 'Error closing season; nothing was archived' });
+    }
+};
+
 // Doc: Lists every registered workflow: { id, name, stepNames, requiresInput, inputFields }[] (#127).
 // Doc: The admin panel's Workflows tab builds its list from this instead of a hardcoded copy.
 // Doc: Route: GET /admin/workflows  (protected by protectAdmin)
@@ -402,7 +466,7 @@ export const executeWorkflow = async (req: Request, res: Response) => {
         return res.status(400).json({ Error: 'workflowId is required' });
     }
     try {
-        const executionId = workflowService.startWorkflowExecution(workflowId, input);
+        const executionId = await workflowService.startWorkflowExecution(workflowId, input);
         if (!executionId) {
             return res.status(404).json({ Error: 'Workflow not found' });
         }
@@ -414,14 +478,14 @@ export const executeWorkflow = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Returns the current live status of a workflow execution (in-memory, polled by the admin
-// Doc: panel's execution modal). 404s once the execution has never existed or has been evicted
-// Doc: from the in-memory map after its 10-minute post-completion TTL.
+// Doc: Returns the current status of a workflow execution from the WorkflowExecution table (#123), polled by the
+// Doc: admin panel's execution modal. Works on any server instance. 404s if the execution never existed or
+// Doc: was pruned (after EXECUTION_RETENTION_DAYS).
 // Doc: Route: GET /admin/workflows/status/:executionId  (protected by protectAdmin)
 export const getWorkflowStatus = async (req: Request, res: Response) => {
     const { executionId } = req.params;
     try {
-        const state = workflowService.getExecutionStatus(executionId);
+        const state = await workflowService.getExecutionStatus(executionId);
         if (!state) {
             return res.status(404).json({ Error: 'Execution not found' });
         }

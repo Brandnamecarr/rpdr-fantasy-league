@@ -183,6 +183,10 @@ model ActiveSeasons {
   bracketCount    Int?
   startDate       DateTime?
   endDate         DateTime?
+  // Doc: Set by endOfSeasonUpdate (#122). POST /admin/closeSeason refuses to run until it is set.
+  endedAt         DateTime?
+  // Doc: Set when the finale poll is scored, by computeSeasonFinale or closeSeason (#122), so it is never scored twice.
+  finaleScoredAt  DateTime?
 
   @@unique([franchise, season])
 }
@@ -241,9 +245,33 @@ model EpisodeResult {
   eliminated    String[]
   lipSyncWinner String[]
   isSnatchGame  Boolean  @default(false)
+  // Doc: The rest of weeklyUpdate's input, stored so an episode can be rescored (#148).
+  miniWinner    String[] @default([])
+  safeQueens    String[] @default([])
+  bottomQueens  String[] @default([])
+  bracketName   BracketName?
+  rescoredAt    DateTime?
   createdAt     DateTime @default(now())
 
   @@unique([franchise, season, episode])
+}
+
+// Doc: What weeklyUpdate did to one roster for one episode (#148): the queens it scored, the points earned,
+// Doc: the points applied after the 0 floor, and which pointUpdates entry it pushed. POST /admin/rescoreEpisode
+// Doc: undoes exactly this before applying corrected results. Episodes scored before #148 have no rows and
+// Doc: can't be rescored. Rows are deleted when their season is archived.
+model EpisodeRosterScore {
+  id             Int      @id @default(autoincrement())
+  franchise      String
+  season         Int
+  episode        Int
+  rosterRecordId Int
+  queens         String[]
+  earned         Int
+  applied        Int
+  pointIndex     Int
+
+  @@unique([franchise, season, episode, rosterRecordId])
 }
 
 // Doc: One row per weeklySurvey bonus applied to an episode. Its unique key is what refuses a second
@@ -258,12 +286,67 @@ model WeeklySurveyResult {
   @@unique([franchise, season, episode])
 }
 
+// Doc: Live status of one workflow run (#123), readable from any server instance. Replaces the old
+// Doc: in-memory map. steps is a JSON array of { name, status, result? }. Rows older than 7 days are pruned.
+model WorkflowExecution {
+  id            String    @id
+  workflowName  String
+  steps         Json
+  overallStatus String
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+}
+
+// Doc: A lease that lets only one server instance run a scheduled job at a time (#123).
+// Doc: A holder owns the job until lockedUntil; another instance can take it over after that.
+model JobLease {
+  name        String   @id
+  holder      String
+  lockedUntil DateTime
+}
+
 model WorkflowExecutionResults {
   id         Int      @id @default(autoincrement())
   name       String
   startedAt  DateTime
   finishedAt DateTime
   result     String
+}
+
+// Doc: Archived copy of a FanSurvey, written when its season is archived (#120).
+model FanSurveyHistory {
+  id               Int      @id @default(autoincrement())
+  originalSurveyId Int
+  franchise        String
+  season           Int
+  episode          Int
+  startDate        DateTime
+  endDate          DateTime
+  computed         Boolean
+  runwayTheme      String?
+  archivedAt       DateTime @default(now())
+
+  @@unique([franchise, season, episode])
+}
+
+// Doc: Archived copy of a FanSurveyData response, written when its season is archived (#120).
+model FanSurveyDataHistory {
+  id               Int      @id @default(autoincrement())
+  originalId       Int
+  originalSurveyId Int
+  submittedBy      String
+  franchise        String
+  season           Int
+  episode          Int
+  completedAt      DateTime
+  queenOfTheWeek   String
+  bottomOfTheWeek  String
+  lipSyncWinner    String
+  bestDressed      String
+  worstDressed     String
+  archivedAt       DateTime @default(now())
+
+  @@index([franchise, season])
 }
 
 model SeasonFinaleResponse {

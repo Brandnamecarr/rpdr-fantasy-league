@@ -17,6 +17,7 @@
 - [recipes/add-endpoint.md](recipes/add-endpoint.md): add a new API route, end to end.
 - [recipes/add-workflow.md](recipes/add-workflow.md): add an admin-panel workflow.
 - [recipes/add-migration.md](recipes/add-migration.md): change the database schema.
+- [recipes/testing.md](recipes/testing.md): write and run backend tests.
 
 ## Run it
 

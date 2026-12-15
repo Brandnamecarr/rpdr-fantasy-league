@@ -1,6 +1,5 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
-import { archiveLeagueSeason } from "./league.service";
 
 import { ActivityStatus, BracketName } from "@prisma/client";
 
@@ -72,22 +71,16 @@ export const getBrackets = (franchise: string, season: number) => {
     });
 };
 
-// Doc: Updates the activity status (and optionally dates) of a season in the database. Setting
-// Doc: status to INACTIVE also archives every League/Roster row for that franchise+season (see
-// Doc: league.service.ts's archiveLeagueSeason()) — moving them into LeagueHistory/RosterHistory and
-// Doc: deleting them from the live tables, which is what makes them disappear from the leaderboard
-// Doc: and active-league views and start showing up under Previous Leagues instead. archiveLeagueSeason
-// Doc: is idempotent, so calling updateSeason with INACTIVE more than once for the same franchise/season
-// Doc: (e.g. as a one-time backfill for seasons that were already INACTIVE before this behavior existed)
-// Doc: is safe. Not run in the same transaction as the status update below — a status-update failure
-// Doc: immediately after a successful archive is an accepted, low-probability edge case.
+// Doc: Updates the activity status (and optionally dates) of a season in the database. It never sets
+// Doc: INACTIVE: archiving a season is irreversible and only POST /admin/closeSeason does it (#122), after the
+// Doc: finale poll is scored. The controller refuses INACTIVE with 400; this throws if it is passed anyway.
 // Doc: Args: franchise (string) - The franchise name, season (number) - The season number, status (ActivityStatus) - The new activity status
 // Doc: Returns: Promise<ActiveSeasons> - The updated season record
 export const updateSeason = async (franchise: string, season: number, status: ActivityStatus, startDate?: Date, endDate?: Date) => {
     logger.info('ActiveSeasons.Service.ts: updateSeason() - updating season status', {franchise, season, newStatus: status});
 
-    if (status === 'INACTIVE') {
-        await archiveLeagueSeason(franchise, season);
+    if (status === ActivityStatus.INACTIVE) {
+        throw new Error('updateSeason cannot set INACTIVE; use closeSeason');
     }
 
     return await prisma.activeSeasons.update({

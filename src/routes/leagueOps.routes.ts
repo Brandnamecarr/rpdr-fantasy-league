@@ -3,6 +3,7 @@
 import { Router } from "express";
 import { protect, requireAdmin } from "../util/credentials/TokenManager";
 import * as leagueOpsController from '../controllers/leagueOps.controller';
+import { rescoreEpisode } from '../controllers/admin.controller';
 
 const router = Router();
 // Doc: Middleware to protect all routes in this router with JWT authentication
@@ -19,6 +20,8 @@ router.get("/getTalliedFanSurveyResults", leagueOpsController.getTalliedFanSurve
 
 // Doc: POST /leagueOps/weeklyUpdate - Processes weekly episode results and updates points; 409 if the episode is already scored (body: {franchise, season, episode, maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, linSyncWinner, eliminated})
 router.post("/weeklyUpdate", requireAdmin, leagueOpsController.weeklyUpdate);
+// Doc: POST /leagueOps/rescoreEpisode - Admin only: replaces an already-scored episode's results and points (same body as weeklyUpdate). 404 if never scored, 409 if scored before #148 (#148)
+router.post("/rescoreEpisode", requireAdmin, rescoreEpisode);
 // Doc: POST /leagueOps/weeklySurvey - Processes weekly survey results (body: {franchise, season, episode, toots, boots, iconicQueens, cringeQueens, queenOfTheWeek, bracketName?}). 409 if that episode's survey was already applied.
 router.post("/weeklySurvey", requireAdmin, leagueOpsController.weeklySurvey);
 // Doc: POST /leagueOps/addUserToLeague - Adds the caller to an existing league (body: {teamName, leagueName, queens, franchise, season}; any username is ignored); OPEN leagues need exactly maxQueensPerTeam queens (per bracket in a bracket season), Manual leagues need queens absent or []

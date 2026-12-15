@@ -57,9 +57,10 @@ The `FanSurvey.computed` flag makes sure a survey is computed only once. A surve
 
 ### End of season
 
-- `endOfSeasonUpdate` (admin): winner +50, runner-up +30. Every other queen still `ACTIVE` takes the elimination penalty (-15) and becomes `ELIMINATED`. This **doesn't** set the season `INACTIVE`; the admin does that separately.
-- `computeSeasonFinale` (admin): tallies the finale poll and awards `LeaguePointAwards`. Values: winner 50, runner-up 30, best dressed 30, Miss Congeniality 20, trade of the season 15, most improved 10, fan favorite 10.
-- Setting a season `INACTIVE` archives it. See [data-model.md](data-model.md#season-archiving).
+- `endOfSeasonUpdate` (admin): winner +50, runner-up +30. Every other queen still `ACTIVE` takes the elimination penalty (-15) and becomes `ELIMINATED`. It also sets `ActiveSeasons.endedAt`. It **doesn't** close the season; that's the second step, `POST /admin/closeSeason` (#122).
+- `computeSeasonFinale` (admin, or as part of `closeSeason`): tallies the finale poll and awards `LeaguePointAwards`, at most once per season (`ActiveSeasons.finaleScoredAt`). Values: winner 50, runner-up 30, best dressed 30, Miss Congeniality 20, trade of the season 15, most improved 10, fan favorite 10.
+- `closeSeason` (admin): scores the finale poll if needed, archives the season and sets it `INACTIVE`, in one transaction. Refused until `endOfSeasonUpdate` has run. See [data-model.md](data-model.md#season-archiving).
+- `rescoreEpisode` (admin): replaces a wrongly scored episode's results and points (#148). See [contracts.md](contracts.md).
 
 ### Legacy
 

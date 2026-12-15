@@ -2,7 +2,7 @@ import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
 import { normalizeEmail } from '../util/email/normalizeEmail';
 
-import { getLeague, deleteLeague } from "./league.service";
+import { getLeague, deleteLeague, archiveLeagueSeason } from "./league.service";
 import { getSeasonRecord } from "./activeSeasons.service";
 import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./queen.service";
 // SUBSCRIPTION-SHELVED: see #159
@@ -20,6 +20,23 @@ export class AlreadyAppliedError extends Error {
     constructor(message: string) {
         super(message);
         this.name = 'AlreadyAppliedError';
+    }
+}
+
+// Doc: Thrown by rescoreEpisode when the episode has no EpisodeResult, so there is nothing to rescore (#148). Maps to 404.
+export class EpisodeNotScoredError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'EpisodeNotScoredError';
+    }
+}
+
+// Doc: Thrown by rescoreEpisode when the episode was scored before #148 and has no EpisodeRosterScore
+// Doc: rows, so its points can't be undone from stored data. Maps to 409.
+export class RescoreUnavailableError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'RescoreUnavailableError';
     }
 }
 
@@ -82,18 +99,11 @@ export const weeklyUpdate = async (franchise: string, season: number, episode: n
 
         // Apply bracket filter when bracketName is supplied
         if (bracketName) {
-            const bracket = await prisma.bracket.findFirst({ where: { franchise, season, bracketName } });
-            if (!bracket) {
+            const filtered = await applyBracketFilter(weeklyQueenScores, franchise, season, bracketName);
+            if (!filtered) {
                 logger.error('LeagueOps.Service.ts: weeklyUpdate() - bracket not found', {franchise, season, bracketName});
                 return null;
             }
-            const bracketQueens = new Set(bracket.queens);
-            for (const queen of Object.keys(weeklyQueenScores)) {
-                if (!bracketQueens.has(queen)) {
-                    delete weeklyQueenScores[queen];
-                }
-            }
-            logger.debug('LeagueOps.Service.ts: weeklyUpdate() - applied bracket filter', {bracketName, bracketQueens: bracket.queens.length});
         }
 
         // The already-scored check and every write run in one transaction (#108). Creating the
@@ -109,7 +119,10 @@ export const weeklyUpdate = async (franchise: string, season: number, episode: n
                 }
                 try {
                     await tx.episodeResult.create({
-                        data: { franchise, season, episode, maxiWinner, topQueens, eliminated, lipSyncWinner, isSnatchGame },
+                        data: {
+                            franchise, season, episode, maxiWinner, topQueens, eliminated, lipSyncWinner, isSnatchGame,
+                            miniWinner, safeQueens, bottomQueens, bracketName: bracketName ?? null,
+                        },
                     });
                 } catch (error) {
                     if (isUniqueViolation(error)) {
@@ -137,6 +150,14 @@ export const weeklyUpdate = async (franchise: string, season: number, episode: n
                             pointUpdates: { push: pointsEarnedThisWeek },
                         },
                     }));
+                    // Ledger row so this episode can be rescored later (#148).
+                    await tx.episodeRosterScore.create({
+                        data: {
+                            franchise, season, episode, rosterRecordId: roster.recordId, queens: roster.queens,
+                            earned: pointsEarnedThisWeek, applied: newTotal - roster.currentPoints,
+                            pointIndex: roster.pointUpdates.length,
+                        },
+                    });
                 }
 
                 if (eliminated.length > 0) {
@@ -160,6 +181,113 @@ export const weeklyUpdate = async (franchise: string, season: number, episode: n
           logger.error(`LeagueOps.Service.ts: weeklyUpdate() - transaction failed`, {franchise, season, error});
           return null;
         }
+};
+
+// Doc: Keeps only the queens in the named bracket in a score map, in place. Returns false if the bracket doesn't exist.
+const applyBracketFilter = async (
+    scores: Record<string, number>, franchise: string, season: number, bracketName: BracketName,
+    db: Prisma.TransactionClient = prisma,
+): Promise<boolean> => {
+    const bracket = await db.bracket.findFirst({ where: { franchise, season, bracketName } });
+    if (!bracket) return false;
+    const bracketQueens = new Set(bracket.queens);
+    for (const queen of Object.keys(scores)) {
+        if (!bracketQueens.has(queen)) delete scores[queen];
+    }
+    logger.debug('LeagueOps.Service.ts: applyBracketFilter() - applied bracket filter', {bracketName, bracketQueens: bracket.queens.length});
+    return true;
+};
+
+// Doc: Corrected results for one episode, the same fields weeklyUpdate takes.
+export type EpisodeResultsInput = {
+    maxiWinner: string[]; isSnatchGame: boolean; miniWinner: string[]; topQueens: string[];
+    safeQueens: string[]; bottomQueens: string[]; lipSyncWinner: string[]; eliminated: string[];
+    bracketName?: BracketName;
+};
+
+// Doc: Rescores an episode that weeklyUpdate already scored, from corrected results (#148). In one transaction:
+// Doc: 1. Locks the episode's EpisodeResult row, so two rescores of one episode run one after the other.
+// Doc:    weeklyUpdate for the same episode is refused with 409 by its unique key either way.
+// Doc: 2. For every roster in the episode's EpisodeRosterScore ledger: removes the points the first scoring applied,
+// Doc:    scores the corrected results against the queens that roster had then, and fixes the same pointUpdates entry
+// Doc:    (survey points merged into that entry stay). Rosters deleted since then are skipped.
+// Doc: 3. Queens the old results eliminated but the corrected ones don't go back to ACTIVE; newly eliminated queens become ELIMINATED.
+// Doc: 4. Saves the corrected results on the EpisodeResult row and sets rescoredAt.
+// Doc: The result equals a first-time scoring of the corrected results, except where the 0 floor applied to a later episode.
+// Doc: Throws EpisodeNotScoredError (no EpisodeResult) or RescoreUnavailableError (scored before #148). Nothing is written then.
+// Doc: Returns: Promise<Roster[]> - the rosters it changed
+export const rescoreEpisode = async (franchise: string, season: number, episode: number, input: EpisodeResultsInput): Promise<Roster[]> => {
+    logger.info('LeagueOps.Service.ts: rescoreEpisode() - rescoring episode', {franchise, season, episode, maxiWinner: input.maxiWinner, eliminated: input.eliminated, bracketName: input.bracketName});
+    const scores = weeklyUpdateObjectHelper(input.maxiWinner, input.isSnatchGame, input.miniWinner, input.topQueens,
+        input.safeQueens, input.bottomQueens, input.lipSyncWinner, input.eliminated);
+
+    return prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: number; eliminated: string[] }[]>`
+            SELECT "id", "eliminated" FROM "EpisodeResult"
+            WHERE "franchise" = ${franchise} AND "season" = ${season} AND "episode" = ${episode}
+            FOR UPDATE`;
+        if (locked.length === 0) {
+            throw new EpisodeNotScoredError(`Episode ${episode} of ${franchise} season ${season} has not been scored`);
+        }
+        const ledger = await tx.episodeRosterScore.findMany({ where: { franchise, season, episode } });
+        if (ledger.length === 0) {
+            throw new RescoreUnavailableError(`Episode ${episode} of ${franchise} season ${season} was scored before rescoring was supported, so it can't be rescored`);
+        }
+        if (input.bracketName && !(await applyBracketFilter(scores, franchise, season, input.bracketName, tx))) {
+            throw new EpisodeNotScoredError(`Bracket ${input.bracketName} not found for ${franchise} season ${season}`);
+        }
+
+        const updated: Roster[] = [];
+        for (const entry of ledger) {
+            const roster = await tx.roster.findUnique({ where: { recordId: entry.rosterRecordId } });
+            if (!roster) {
+                logger.warn('LeagueOps.Service.ts: rescoreEpisode() - roster no longer exists, skipping', {rosterRecordId: entry.rosterRecordId});
+                continue;
+            }
+            const earned = entry.queens.reduce((total, queenName) => total + (scores[queenName] || 0), 0);
+            const base = roster.currentPoints - entry.applied;
+            const newTotal = Math.max(0, base + earned);
+            const pointUpdates = [...roster.pointUpdates];
+            if (entry.pointIndex < pointUpdates.length) {
+                pointUpdates[entry.pointIndex] += earned - entry.earned;
+            }
+            updated.push(await tx.roster.update({
+                where: { recordId: roster.recordId },
+                data: { currentPoints: { set: newTotal }, pointUpdates: { set: pointUpdates } },
+            }));
+            await tx.episodeRosterScore.update({
+                where: { id: entry.id },
+                data: { earned, applied: newTotal - base },
+            });
+        }
+
+        const newlyEliminated = new Set(input.eliminated);
+        const restored = locked[0].eliminated.filter(q => !newlyEliminated.has(q));
+        if (restored.length > 0) {
+            await tx.queen.updateMany({
+                where: { franchise, season, name: { in: restored }, status: QueenStatus.ELIMINATED },
+                data: { status: QueenStatus.ACTIVE },
+            });
+        }
+        if (input.eliminated.length > 0) {
+            await tx.queen.updateMany({
+                where: { franchise, season, name: { in: input.eliminated } },
+                data: { status: QueenStatus.ELIMINATED },
+            });
+        }
+
+        await tx.episodeResult.update({
+            where: { id: locked[0].id },
+            data: {
+                maxiWinner: input.maxiWinner, isSnatchGame: input.isSnatchGame, miniWinner: input.miniWinner,
+                topQueens: input.topQueens, safeQueens: input.safeQueens, bottomQueens: input.bottomQueens,
+                lipSyncWinner: input.lipSyncWinner, eliminated: input.eliminated,
+                bracketName: input.bracketName ?? null, rescoredAt: new Date(),
+            },
+        });
+        logger.info('LeagueOps.Service.ts: rescoreEpisode() - rescored episode', {franchise, season, episode, rosters: updated.length, restoredQueens: restored});
+        return updated;
+    }, SCORING_TX_OPTIONS);
 };
 
 // Doc: Helper function that calculates bonus/penalty points from weekly survey results.
@@ -993,31 +1121,40 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
         logger.debug('LeagueOps.Service.ts: computeFanSurvey() - applied bracket filter', {bracketName, bracketQueens: bracket.queens.length});
     }
 
-    const rosters = await getRostersByFranchiseAndLeague(franchise, season);
-    if (rosters.length === 0) {
-        logger.error('LeagueOps.Service.ts: computeFanSurvey() - no rosters found', {franchise, season});
-        return { status: 'no_rosters' };
-    }
-
-    const updatePromises = rosters.map(roster => {
-        const pointsEarned = roster.queens.reduce((total, queenName) =>
-            total + (scores[queenName] || 0), 0);
-        return buildMergedPointUpdate(roster, pointsEarned);
+    // Claiming the survey (computed false -> true) and the roster updates commit in one transaction (#123), so
+    // two callers (the scheduler on two server instances, or the scheduler and the manual route) can't both
+    // score it: the second one's claim changes no row and it returns already_computed.
+    const outcome = await prisma.$transaction(async (tx): Promise<FanSurveyComputeResult> => {
+        if (survey) {
+            const claimed = await tx.fanSurvey.updateMany({ where: { id: survey.id, computed: false }, data: { computed: true } });
+            if (claimed.count === 0) return { status: 'already_computed' };
+        }
+        const rosters = await tx.roster.findMany({ where: { franchise, season } });
+        if (rosters.length === 0) {
+            // Throwing rolls the claim back, so the survey can be scored once rosters exist.
+            throw new NoRostersSignal();
+        }
+        const results: Roster[] = [];
+        for (const roster of rosters) {
+            const pointsEarned = roster.queens.reduce((total, queenName) => total + (scores[queenName] || 0), 0);
+            results.push(await buildMergedPointUpdate(roster, pointsEarned, tx));
+        }
+        return { status: 'computed', rosters: results };
+    }, SCORING_TX_OPTIONS).catch((error: unknown) => {
+        if (error instanceof NoRostersSignal) return { status: 'no_rosters' } as const;
+        throw error;
     });
 
-    const results = await prisma.$transaction(updatePromises);
-    logger.info(`LeagueOps.Service.ts: computeFanSurvey() - updated ${results.length} rosters`, {franchise, season, episode});
-
-    if (survey) {
-        await prisma.fanSurvey.update({
-            where: { id: survey.id },
-            data: { computed: true },
-        });
-        logger.info('LeagueOps.Service.ts: computeFanSurvey() - marked survey as computed', {franchise, season, episode});
+    if (outcome.status === 'computed') {
+        logger.info(`LeagueOps.Service.ts: computeFanSurvey() - updated ${outcome.rosters.length} rosters and marked survey computed`, {franchise, season, episode});
+    } else {
+        logger.info('LeagueOps.Service.ts: computeFanSurvey() - nothing scored', {franchise, season, episode, status: outcome.status});
     }
-
-    return { status: 'computed', rosters: results };
+    return outcome;
 };
+
+// Doc: Internal: rolls computeFanSurvey's transaction back when the season has no rosters.
+class NoRostersSignal extends Error {}
 
 // Doc: Stores one season finale survey response per user per season.
 // Doc: Args: franchise, season, submittedBy, winner, runnerUp, missCongeniality, bestDressed, fanFavorite, tradeOfTheSeason, mostImproved
@@ -1050,21 +1187,23 @@ export const getEpisodeHistory = async (franchise: string, season: number) => {
 };
 
 // Doc: Returns backend-tallied fan survey results per episode (plurality winner per category).
-// Doc: Only includes episodes whose survey window has closed (endDate in the past).
+// Doc: Only includes episodes whose survey window has closed (endDate in the past). For an archived season, whose
+// Doc: surveys have moved to FanSurveyHistory/FanSurveyDataHistory (#120), it reads those instead.
 export const getTalliedFanSurveyResults = async (franchise: string, season: number): Promise<TalliedEpisodeSurvey[]> => {
     logger.info('LeagueOps.Service.ts: getTalliedFanSurveyResults() - tallying fan survey responses', {franchise, season});
     const now = new Date();
-    const closedSurveys = await prisma.fanSurvey.findMany({
-        where: { franchise, season, endDate: { lt: now } },
-        select: { episode: true },
-    });
+    const liveCount = await prisma.fanSurvey.count({ where: { franchise, season } });
+    const archived = liveCount === 0;
+    const closedSurveys = archived
+        ? await prisma.fanSurveyHistory.findMany({ where: { franchise, season, endDate: { lt: now } }, select: { episode: true } })
+        : await prisma.fanSurvey.findMany({ where: { franchise, season, endDate: { lt: now } }, select: { episode: true } });
     const closedEpisodes = closedSurveys.map(s => s.episode);
     if (closedEpisodes.length === 0) return [];
 
-    const responses = await prisma.fanSurveyData.findMany({
-        where: { franchise, season, episode: { in: closedEpisodes } },
-        orderBy: { episode: 'asc' },
-    });
+    const where = { franchise, season, episode: { in: closedEpisodes } };
+    const responses: { episode: number; [key: string]: unknown }[] = archived
+        ? await prisma.fanSurveyDataHistory.findMany({ where, orderBy: { episode: 'asc' } })
+        : await prisma.fanSurveyData.findMany({ where, orderBy: { episode: 'asc' } });
 
     const byEpisode = new Map<number, typeof responses>();
     responses.forEach(r => {
@@ -1082,29 +1221,47 @@ export const getTalliedFanSurveyResults = async (franchise: string, season: numb
     }));
 };
 
-// Doc: Tallies all season finale survey responses, finds the plurality winner per category, and awards points to all rosters.
-// Doc: Args: franchise, season - the season to compute
-// Doc: Returns: Promise<Roster[] | null> - Updated roster records or null if no responses found
-export const computeSeasonFinale = async (franchise: string, season: number) => {
-    logger.info('LeagueOps.Service.ts: computeSeasonFinale() - tallying votes', {franchise, season});
+// Doc: Outcome of scoring a season's finale poll inside a transaction (#122).
+export type FinaleScoreResult =
+    | { status: 'scored'; rosters: Roster[] }
+    | { status: 'no_responses' }
+    | { status: 'no_rosters' };
 
-    const responses = await prisma.seasonFinaleResponse.findMany({ where: { franchise, season } });
+// Doc: Tallies the season finale poll and awards points to every roster, on the given transaction client.
+// Doc: Claims the season first by setting ActiveSeasons.finaleScoredAt where it is null, so the poll is scored
+// Doc: at most once: a second call throws AlreadyAppliedError (#122). With no responses or no rosters it
+// Doc: writes nothing and claims nothing.
+const scoreSeasonFinale = async (tx: Prisma.TransactionClient, franchise: string, season: number): Promise<FinaleScoreResult> => {
+    const responses = await tx.seasonFinaleResponse.findMany({ where: { franchise, season } });
     if (responses.length === 0) {
-        logger.error('LeagueOps.Service.ts: computeSeasonFinale() - no responses found', {franchise, season});
-        return null;
+        logger.warn('LeagueOps.Service.ts: scoreSeasonFinale() - no responses found', {franchise, season});
+        return { status: 'no_responses' };
+    }
+    const rosters = await tx.roster.findMany({ where: { franchise, season } });
+    if (rosters.length === 0) {
+        logger.warn('LeagueOps.Service.ts: scoreSeasonFinale() - no rosters found', {franchise, season});
+        return { status: 'no_rosters' };
     }
 
-    const winner          = tallyVotes(responses, 'winner');
-    const runnerUp        = tallyVotes(responses, 'runnerUp');
+    const claimed = await tx.activeSeasons.updateMany({
+        where: { franchise, season, finaleScoredAt: null },
+        data: { finaleScoredAt: new Date() },
+    });
+    if (claimed.count === 0) {
+        throw new AlreadyAppliedError(`The finale poll for ${franchise} season ${season} is already scored, or the season doesn't exist`);
+    }
+
+    const winner           = tallyVotes(responses, 'winner');
+    const runnerUp         = tallyVotes(responses, 'runnerUp');
     const missCongeniality = tallyVotes(responses, 'missCongeniality');
-    const bestDressed     = tallyVotes(responses, 'bestDressed');
-    const fanFavorite     = tallyVotes(responses, 'fanFavorite');
+    const bestDressed      = tallyVotes(responses, 'bestDressed');
+    const fanFavorite      = tallyVotes(responses, 'fanFavorite');
     const tradeOfTheSeason = tallyVotes(responses, 'tradeOfTheSeason');
-    const mostImproved    = tallyVotes(responses, 'mostImproved');
+    const mostImproved     = tallyVotes(responses, 'mostImproved');
 
-    logger.info('LeagueOps.Service.ts: computeSeasonFinale() - vote results', {winner, runnerUp, missCongeniality, bestDressed, fanFavorite, tradeOfTheSeason, mostImproved});
+    logger.info('LeagueOps.Service.ts: scoreSeasonFinale() - vote results', {winner, runnerUp, missCongeniality, bestDressed, fanFavorite, tradeOfTheSeason, mostImproved});
 
-    let scores: Record<string, number> = {};
+    const scores: Record<string, number> = {};
     const addScore = (queens: string[], pts: number) =>
         queens.forEach(q => { scores[q] = (scores[q] || 0) + pts; });
 
@@ -1116,33 +1273,71 @@ export const computeSeasonFinale = async (franchise: string, season: number) => 
     addScore(tradeOfTheSeason, LeaguePointAwards.TRADE_OF_THE_SEASON);
     addScore(mostImproved,     LeaguePointAwards.MOST_IMPROVED);
 
-    try {
-        const rosters = await getRostersByFranchiseAndLeague(franchise, season);
-        if (!rosters || rosters.length === 0) {
-            logger.error('LeagueOps.Service.ts: computeSeasonFinale() - no rosters found', {franchise, season});
-            return null;
-        }
-
-        const updatePromises = rosters.map(roster => {
-            const pointsEarned = roster.queens.reduce((total, queenName) =>
-                total + (scores[queenName] || 0), 0);
-            return buildMergedPointUpdate(roster, pointsEarned);
-        });
-
-        const results = await prisma.$transaction(updatePromises);
-        logger.info(`LeagueOps.Service.ts: computeSeasonFinale() - updated ${results.length} rosters`, {franchise, season});
-        return results;
-    } catch (error) {
-        logger.error('LeagueOps.Service.ts: computeSeasonFinale() - transaction failed', {franchise, season, error});
-        return null;
+    const updated: Roster[] = [];
+    for (const roster of rosters) {
+        const pointsEarned = roster.queens.reduce((total, queenName) => total + (scores[queenName] || 0), 0);
+        updated.push(await buildMergedPointUpdate(roster, pointsEarned, tx));
     }
+    logger.info(`LeagueOps.Service.ts: scoreSeasonFinale() - updated ${updated.length} rosters`, {franchise, season});
+    return { status: 'scored', rosters: updated };
+};
+
+// Doc: Tallies all season finale survey responses, finds the plurality winner per category, and awards points to all rosters, in one transaction.
+// Doc: Args: franchise, season - the season to compute
+// Doc: Returns: Promise<Roster[] | null> - Updated roster records, or null if there are no responses or no rosters
+// Doc: Throws AlreadyAppliedError if the finale was already scored (#122); nothing is written then.
+export const computeSeasonFinale = async (franchise: string, season: number): Promise<Roster[] | null> => {
+    logger.info('LeagueOps.Service.ts: computeSeasonFinale() - tallying votes', {franchise, season});
+    const result = await prisma.$transaction(tx => scoreSeasonFinale(tx, franchise, season), SCORING_TX_OPTIONS);
+    return result.status === 'scored' ? result.rosters : null;
+};
+
+// Doc: Thrown by closeSeason when the season can't be closed. status is the HTTP status the controller returns.
+export class CloseSeasonError extends Error {
+    constructor(message: string, public readonly status: 404 | 409) {
+        super(message);
+        this.name = 'CloseSeasonError';
+    }
+}
+
+// Doc: Close season (#122): the second and last end-of-season admin step, after endOfSeasonUpdate.
+// Doc: In one transaction it scores the finale poll (unless computeSeasonFinale already did), archives the season's
+// Doc: leagues, rosters and fan surveys (archiveLeagueSeason) and sets the season INACTIVE. If any part fails, nothing is
+// Doc: written. With no finale responses it archives anyway, since there is nothing to score.
+// Doc: Throws CloseSeasonError: 404 if the season doesn't exist; 409 if it is already INACTIVE or endOfSeasonUpdate hasn't run.
+// Doc: Returns: what was scored and archived
+export const closeSeason = async (franchise: string, season: number) => {
+    logger.info('LeagueOps.Service.ts: closeSeason() - closing season', {franchise, season});
+    const record = await getSeasonRecord(franchise, season);
+    if (!record) {
+        throw new CloseSeasonError(`Season ${franchise} ${season} not found`, 404);
+    }
+    if (record.activityStatus === ActivityStatus.INACTIVE) {
+        throw new CloseSeasonError(`Season ${franchise} ${season} is already closed`, 409);
+    }
+    if (!record.endedAt) {
+        throw new CloseSeasonError(`Run the end of season update for ${franchise} ${season} before closing it`, 409);
+    }
+
+    return prisma.$transaction(async (tx) => {
+        const finale: FinaleScoreResult['status'] | 'already_scored' = record.finaleScoredAt
+            ? 'already_scored'
+            : (await scoreSeasonFinale(tx, franchise, season)).status;
+        const archived = await archiveLeagueSeason(tx, franchise, season);
+        await tx.activeSeasons.update({
+            where: { franchise_season: { franchise, season } },
+            data: { activityStatus: ActivityStatus.INACTIVE },
+        });
+        logger.info('LeagueOps.Service.ts: closeSeason() - season closed', {franchise, season, finale, ...archived});
+        return { finale, ...archived };
+    }, { timeout: 60_000, maxWait: 10_000 });
 };
 
 // Doc: Applies end-of-season league point awards directly to rosters, bypassing the fan survey tally.
 // Doc: Every remaining ACTIVE queen not named as winner/runnerUp is treated as eliminated in the finale:
 // Doc: they take the standard PointManipulation.ELIMINATED penalty and their DB status flips to ELIMINATED.
 // Doc: Winner/runnerUp queens have their status flipped to WINNER/RUNNER_UP. Caller is responsible for
-// Doc: setting the season INACTIVE afterward (see activeSeason/updateSeason) — this function does not do it.
+// Doc: closing the season afterward with POST /admin/closeSeason (#122), which this enables by setting ActiveSeasons.endedAt.
 // Doc: Award categories beyond winner/runnerUp (e.g. bestDressed, missCongeniality, fanFavorite, tradeOfTheSeason, mostImproved
 // Doc: from LeaguePointAwards) can be added as additional optional params later without changing this function's shape.
 // Doc: Args: franchise, season, episode - identifies the finale episode being closed out; winner, runnerUp - queen name(s) receiving each award
@@ -1194,6 +1389,9 @@ export const endOfSeasonUpdate = async (
             await prisma.queen.updateMany({ where: { franchise, season, name: { in: eliminated } }, data: { status: QueenStatus.ELIMINATED } });
         }
         logger.info('LeagueOps.Service.ts: endOfSeasonUpdate() - queen statuses updated', {franchise, season, winner, runnerUp, eliminated});
+
+        // Marks step 1 done, so POST /admin/closeSeason can run (#122).
+        await prisma.activeSeasons.updateMany({ where: { franchise, season }, data: { endedAt: new Date() } });
 
         return results;
     } catch (error) {

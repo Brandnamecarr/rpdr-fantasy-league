@@ -199,65 +199,91 @@ export const getInactiveLeaguesByUser = async (email: string) => {
     });
 };
 
-// Doc: Moves every League/Roster row for a franchise+season into LeagueHistory/RosterHistory, then
-// Doc: deletes them from the live tables. Rosters are queried by franchise+season directly (not per
-// Doc: league by leagueName) since Roster already carries its own franchise/season and a franchise+
-// Doc: season can have many leagues. Idempotent: if nothing is live for that franchise+season (already
-// Doc: archived, or there was never anything there), it's a no-op — safe to call more than once, which
-// Doc: matters because its caller (activeSeasons.service.ts's updateSeason()) can itself be called
-// Doc: more than once with the same status. Also discards that franchise/season's fan surveys
-// Doc: (FanSurvey + FanSurveyData) — unlike leagues/rosters they aren't preserved anywhere, since once
-// Doc: a season is over there's no "previous surveys" view that needs them. FanSurveyData is deleted
-// Doc: before FanSurvey since it's the one real FK relation in this schema.
-// Doc: Args: franchise (string), season (number)
-// Doc: Returns: Promise<{ archivedLeagues: number; archivedRosters: number }>
-export const archiveLeagueSeason = async (franchise: string, season: number) => {
-    logger.debug('League.Service.ts: archiveLeagueSeason() - archiving leagues and rosters', {franchise, season});
+// Doc: Moves every League/Roster row for a franchise+season into LeagueHistory/RosterHistory, and every
+// Doc: FanSurvey/FanSurveyData row into FanSurveyHistory/FanSurveyDataHistory (#120), then deletes them from the
+// Doc: live tables. Also deletes the season's EpisodeRosterScore ledger rows (#148): their rosters are gone, so the
+// Doc: season's episodes can't be rescored after archiving. Rosters are queried by franchise+season directly (a
+// Doc: franchise+season can have many leagues). Idempotent: with nothing live for that franchise+season it writes
+// Doc: nothing. Runs on the given transaction client; the only caller is closeSeason (leagueOps.service.ts), which
+// Doc: runs it in the same transaction as the finale scoring and the INACTIVE status change (#122).
+// Doc: Args: tx (Prisma.TransactionClient), franchise (string), season (number)
+// Doc: Returns: Promise<{ archivedLeagues: number; archivedRosters: number; archivedSurveys: number; archivedSurveyResponses: number }>
+export const archiveLeagueSeason = async (tx: Prisma.TransactionClient, franchise: string, season: number) => {
+    logger.debug('League.Service.ts: archiveLeagueSeason() - archiving leagues, rosters and fan surveys', {franchise, season});
 
-    const [leagues, rosters] = await Promise.all([
-        prisma.league.findMany({ where: { franchise, season } }),
-        prisma.roster.findMany({ where: { franchise, season } }),
+    const [leagues, rosters, surveys, responses] = await Promise.all([
+        tx.league.findMany({ where: { franchise, season } }),
+        tx.roster.findMany({ where: { franchise, season } }),
+        tx.fanSurvey.findMany({ where: { franchise, season } }),
+        tx.fanSurveyData.findMany({ where: { franchise, season } }),
     ]);
 
-    if (leagues.length === 0 && rosters.length === 0) {
-        logger.debug('League.Service.ts: archiveLeagueSeason() - nothing to archive', {franchise, season});
-        return { archivedLeagues: 0, archivedRosters: 0 };
-    }
+    const { count: archivedLeagues } = await tx.leagueHistory.createMany({
+        data: leagues.map(l => ({
+            originalLeagueId: l.id,
+            leagueName: l.leagueName,
+            franchise: l.franchise,
+            season: l.season,
+            owner: l.owner,
+            users: l.users,
+            maxPlayers: l.maxPlayers,
+            maxQueensPerTeam: l.maxQueensPerTeam,
+            createdAt: l.createdAt,
+        })),
+    });
+    const { count: archivedRosters } = await tx.rosterHistory.createMany({
+        data: rosters.map(r => ({
+            originalRecordId: r.recordId,
+            leagueName: r.leagueName,
+            username: r.username,
+            teamName: r.teamName,
+            franchise: r.franchise,
+            season: r.season,
+            queens: r.queens,
+            currentPoints: r.currentPoints,
+            pointUpdates: r.pointUpdates,
+        })),
+    });
+    // skipDuplicates: an episode archived once before (a restored backup, say) keeps its first copy.
+    const { count: archivedSurveys } = await tx.fanSurveyHistory.createMany({
+        data: surveys.map(sv => ({
+            originalSurveyId: sv.id,
+            franchise: sv.franchise,
+            season: sv.season,
+            episode: sv.episode,
+            startDate: sv.startDate,
+            endDate: sv.endDate,
+            computed: sv.computed,
+            runwayTheme: sv.runwayTheme,
+        })),
+        skipDuplicates: true,
+    });
+    const { count: archivedSurveyResponses } = await tx.fanSurveyDataHistory.createMany({
+        data: responses.map(r => ({
+            originalId: r.id,
+            originalSurveyId: r.surveyId,
+            submittedBy: r.submittedBy,
+            franchise: r.franchise,
+            season: r.season,
+            episode: r.episode,
+            completedAt: r.completedAt,
+            queenOfTheWeek: r.queenOfTheWeek,
+            bottomOfTheWeek: r.bottomOfTheWeek,
+            lipSyncWinner: r.lipSyncWinner,
+            bestDressed: r.bestDressed,
+            worstDressed: r.worstDressed,
+        })),
+    });
 
-    const leagueHistoryRows = leagues.map(l => ({
-        originalLeagueId: l.id,
-        leagueName: l.leagueName,
-        franchise: l.franchise,
-        season: l.season,
-        owner: l.owner,
-        users: l.users,
-        maxPlayers: l.maxPlayers,
-        maxQueensPerTeam: l.maxQueensPerTeam,
-        createdAt: l.createdAt,
-    }));
-    const rosterHistoryRows = rosters.map(r => ({
-        originalRecordId: r.recordId,
-        leagueName: r.leagueName,
-        username: r.username,
-        teamName: r.teamName,
-        franchise: r.franchise,
-        season: r.season,
-        queens: r.queens,
-        currentPoints: r.currentPoints,
-        pointUpdates: r.pointUpdates,
-    }));
+    await tx.league.deleteMany({ where: { franchise, season } });
+    await tx.roster.deleteMany({ where: { franchise, season } });
+    await tx.episodeRosterScore.deleteMany({ where: { franchise, season } });
+    // FanSurveyData goes before FanSurvey: it's the one real FK relation in this schema.
+    await tx.fanSurveyData.deleteMany({ where: { franchise, season } });
+    await tx.fanSurvey.deleteMany({ where: { franchise, season } });
 
-    const [{ count: archivedLeagues }, { count: archivedRosters }] = await prisma.$transaction([
-        prisma.leagueHistory.createMany({ data: leagueHistoryRows }),
-        prisma.rosterHistory.createMany({ data: rosterHistoryRows }),
-        prisma.league.deleteMany({ where: { franchise, season } }),
-        prisma.roster.deleteMany({ where: { franchise, season } }),
-        prisma.fanSurveyData.deleteMany({ where: { franchise, season } }),
-        prisma.fanSurvey.deleteMany({ where: { franchise, season } }),
-    ]);
-
-    logger.info('League.Service.ts: archiveLeagueSeason() - archived and cleared live tables', {franchise, season, archivedLeagues, archivedRosters});
-    return { archivedLeagues, archivedRosters };
+    logger.info('League.Service.ts: archiveLeagueSeason() - archived and cleared live tables', {franchise, season, archivedLeagues, archivedRosters, archivedSurveys, archivedSurveyResponses});
+    return { archivedLeagues, archivedRosters, archivedSurveys, archivedSurveyResponses };
 };
 
 // Doc: Queries every league in a franchise/season, regardless of available spots.
