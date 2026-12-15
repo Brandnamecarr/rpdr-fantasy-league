@@ -14,7 +14,6 @@ export enum PointManipulation {
 
     // negative changes
     BOTTOM_THREE_PLACEMENT = -5,
-    BOTTOM_TWO_PLACEMENT = -10,
     ELIMINATED = -15,
     BAD_RUNWAY = -5,
     CRINGE_MOMENT = -5
@@ -25,10 +24,13 @@ export enum WeeklyBonusPoints {
     LEAGUE_QUEEN_OF_WEEK = 10
 }
 
-// Doc: Point values for end-of-season league awards
+// Doc: Point values for end-of-season league awards. WINNER, RUNNER_UP, THIRD_PLACE and FOURTH_PLACE are also the
+// Doc: finishing-place awards endOfSeasonUpdate gives (#48); the rest are finale poll categories.
 export enum LeaguePointAwards {
     WINNER = 50,
     RUNNER_UP = 30,
+    THIRD_PLACE = 15,
+    FOURTH_PLACE = 5,
     BEST_DRESSED = 30,
     MOST_IMPROVED = 10,
     MISS_CONGENIALITY = 20,
@@ -42,7 +44,9 @@ export enum FanSurveyPoints {
     BOTTOM_OF_WEEK  =  -5,
     LIP_SYNC_WINNER =  20,
     BEST_DRESSED    =  20,
-    WORST_DRESSED   =  -5
+    WORST_DRESSED   =  -5,
+    ICONIC_MOMENT   =  15,
+    CRINGE_MOMENT   =  -5
 }
 
 // Doc: Log severity levels used by the logger utility (see util/logger/LoggerImpl.ts)

@@ -281,7 +281,7 @@ export const getRostersByFranchiseAndSeason = async (req: Request, res: Response
 };
 
 // Doc: Stores an individual fan survey response for a specific episode.
-// Doc: Body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed}
+// Doc: Body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed, iconicMoment?, cringeMoment?}
 // Doc: Opens (or updates) a fan survey window for a franchise/season/episode. Called by the tools after copying episode images.
 // Doc: Body: {franchise, season, episode, startDate?, endDate?, runwayTheme?} — startDate defaults to now, endDate defaults to 7 days from now.
 // Doc: Route: POST /leagueOps/openFanSurvey
@@ -341,7 +341,7 @@ export const getAllSurveys = async (req: AuthRequest, res: Response) => {
 
 // Doc: Route: POST /leagueOps/submitFanSurvey
 export const submitFanSurvey = async (req: AuthRequest<SubmitFanSurveyBody>, res: Response) => {
-    const { franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed } = req.body;
+    const { franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed, iconicMoment, cringeMoment } = req.body;
     const submittedBy = req.user!.email;
 
     if (!franchise || !season || !episode || !queenOfTheWeek || !bottomOfTheWeek || !lipSyncWinner || !bestDressed || !worstDressed) {
@@ -354,7 +354,8 @@ export const submitFanSurvey = async (req: AuthRequest<SubmitFanSurveyBody>, res
     try {
         const resp = await leagueOpsService.submitFanSurvey(
             franchise, Number(season), Number(episode), submittedBy,
-            queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed
+            queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed,
+            iconicMoment || null, cringeMoment || null
         );
         logger.info('LeagueOps.Controller.ts: submitFanSurvey() - response stored successfully');
         return res.status(201).json(resp);

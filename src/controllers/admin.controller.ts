@@ -394,22 +394,22 @@ export const computeSeasonFinale = async (req: Request, res: Response) => {
 // Doc: Every other ACTIVE queen for that franchise/season is treated as eliminated (status + point penalty).
 // Doc: Callers are expected to have already validated winner/runnerUp against the queens list (see /queens/getQueensByFranSeas),
 // Doc: same convention as adminWeeklyUpdate — this route does not re-validate queen names or statuses.
-// Doc: Body: { franchise: string, season: number, episode: number, winner: string[], runnerUp: string[] }
+// Doc: Body: { franchise: string, season: number, episode: number, winner: string[], runnerUp: string[], thirdPlace?: string[], fourthPlace?: string[] }
 // Doc: Route: POST /admin/endOfSeasonUpdate  (protected by protectAdmin)
 export const endOfSeasonUpdate = async (req: Request, res: Response) => {
-    const { franchise, season, episode, winner, runnerUp } = req.body;
+    const { franchise, season, episode, winner, runnerUp, thirdPlace, fourthPlace } = req.body;
 
     if (!franchise || !season || !episode) {
         logger.error('Admin.Controller.ts: endOfSeasonUpdate() - missing franchise, season, or episode');
         return res.status(400).json({ Error: 'franchise, season, and episode are required' });
     }
 
-    logger.info('Admin.Controller.ts: endOfSeasonUpdate() - request received', { franchise, season, episode, winner, runnerUp });
+    logger.info('Admin.Controller.ts: endOfSeasonUpdate() - request received', { franchise, season, episode, winner, runnerUp, thirdPlace, fourthPlace });
 
     try {
         const results = await leagueOpsService.endOfSeasonUpdate(
             franchise, Number(season), Number(episode),
-            winner ?? [], runnerUp ?? []
+            winner ?? [], runnerUp ?? [], thirdPlace ?? [], fourthPlace ?? []
         );
         if (!results) {
             logger.error('Admin.Controller.ts: endOfSeasonUpdate() - no rosters found', { franchise, season });

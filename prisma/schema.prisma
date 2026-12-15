@@ -231,6 +231,9 @@ model FanSurveyData {
   lipSyncWinner   String
   bestDressed     String
   worstDressed    String
+  // Null on responses submitted before #48 added these categories
+  iconicMoment    String?
+  cringeMoment    String?
 
   @@unique([surveyId, submittedBy])
 }
@@ -344,6 +347,8 @@ model FanSurveyDataHistory {
   lipSyncWinner    String
   bestDressed      String
   worstDressed     String
+  iconicMoment     String?
+  cringeMoment     String?
   archivedAt       DateTime @default(now())
 
   @@index([franchise, season])

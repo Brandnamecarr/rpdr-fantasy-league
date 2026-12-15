@@ -272,6 +272,8 @@ export const archiveLeagueSeason = async (tx: Prisma.TransactionClient, franchis
             lipSyncWinner: r.lipSyncWinner,
             bestDressed: r.bestDressed,
             worstDressed: r.worstDressed,
+            iconicMoment: r.iconicMoment,
+            cringeMoment: r.cringeMoment,
         })),
     });
 

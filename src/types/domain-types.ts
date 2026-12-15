@@ -47,6 +47,8 @@ export interface TalliedEpisodeSurvey {
     lipSyncWinner: string[];
     bestDressed: string[];
     worstDressed: string[];
+    iconicMoment: string[];
+    cringeMoment: string[];
 }
 
 // Doc: What computeFanSurvey() did for one episode (#121). `computed` carries the updated rosters;
