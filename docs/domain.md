@@ -14,7 +14,7 @@
 | **Roster** / **team** | One user's team in one league: a `teamName`, the queens they picked, `currentPoints`, and `pointUpdates` (an array holding the points earned at each scoring event). | `Roster` |
 | **Bracket** | Some seasons (e.g. All Stars 11) split the cast into groups `A`/`B`/`C` that compete in different episodes. When a season uses brackets, scoring and look-scraping are filtered to one bracket. | `Bracket`, `ActiveSeasons.isUsingBrackets` |
 | **Episode result** | The official outcome of an episode, entered by an admin: maxi winner(s), top queens, eliminated queens, lip-sync winner, and whether it was Snatch Game. | `EpisodeResult` |
-| **Fan survey** | A weekly vote that's open between `startDate` and `endDate`. Users in that season vote for Queen of the Week, Bottom of the Week, Lip Sync Winner, Best Dressed and Worst Dressed. | `FanSurvey`, `FanSurveyData` |
+| **Fan survey** | A weekly vote that's open between `startDate` and `endDate`. Users in that season vote for Queen of the Week, Bottom of the Week, Lip Sync Winner, Best Dressed (Toot), Worst Dressed (Boot), Iconic Moment and Cringe Moment. | `FanSurvey`, `FanSurveyData` |
 | **Look** | A queen's runway photo for an episode. The fan survey's "dressed" categories show these. | S3 `images/<franchise>/<season>/weekly-survey/<episode>/<Queen Name>.<ext>`, uploaded by LookFinder and listed by `GET /leagueOps/getSurveyLooks` |
 | **Season finale poll** | A one-time vote per user per season on the season awards (winner, runner-up, Miss Congeniality, and so on). It opens for 7 days (`SEASON_FINALE_SURVEY_WINDOW_DAYS`). | `SeasonFinaleResponse` |
 | **Join request** | A request to join a league that the owner approves or denies, as an alternative to joining instantly. | `LeagueJoinRequest` |
@@ -41,7 +41,7 @@ bottom (-5) → eliminated (-15) → safe (+15) → top (+20) → maxi win (+25,
 
 These **stack** on top of the placement score: mini-challenge win (+20) and lip-sync win (+20).
 
-`BOTTOM_TWO_PLACEMENT`, `GOOD_RUNWAY`, `BAD_RUNWAY`, `ICONIC_MOMENT` and `CRINGE_MOMENT` are defined in `PointManipulation`, but `weeklyUpdate` doesn't use them.
+There is no bottom-two penalty: a bottom queen gets -5, and an eliminated one -15 in place of it, not on top. `GOOD_RUNWAY`, `BAD_RUNWAY`, `ICONIC_MOMENT` and `CRINGE_MOMENT` in `PointManipulation` are used only by the legacy `weeklySurvey` (below). Toots and boots are the fan survey's Best and Worst Dressed, and Iconic and Cringe Moment are fan survey categories (#48).
 
 Side effects:
 - The `EpisodeResult` is upserted.
@@ -51,13 +51,13 @@ Side effects:
 ### Fan survey (`computeFanSurvey`)
 
 This runs automatically: `surveyScheduler` checks every 10 minutes, and once on startup, for closed surveys that haven't been computed. In each category the plurality winner scores, and **ties all score**:
-Queen of the Week +10, Bottom of the Week -5, Lip Sync Winner +20, Best Dressed +20, Worst Dressed -5.
+Queen of the Week +10, Bottom of the Week -5, Lip Sync Winner +20, Best Dressed (Toot) +20, Worst Dressed (Boot) -5, Iconic Moment +15, Cringe Moment -5. Iconic and Cringe Moment were added in #48: responses from before then have them null, and an empty vote doesn't count.
 
 The `FanSurvey.computed` flag makes sure a survey is computed only once. A survey with no responses is skipped.
 
 ### End of season
 
-- `endOfSeasonUpdate` (admin): winner +50, runner-up +30. Every other queen still `ACTIVE` takes the elimination penalty (-15) and becomes `ELIMINATED`. It also sets `ActiveSeasons.endedAt`. It **doesn't** close the season; that's the second step, `POST /admin/closeSeason` (#122).
+- `endOfSeasonUpdate` (admin): winner +50, runner-up +30, third place +15, fourth place +5 (#48; `thirdPlace` and `fourthPlace` are optional). Third and fourth get their award in place of the elimination penalty and become `ELIMINATED`. Every other queen still `ACTIVE` takes the elimination penalty (-15) and becomes `ELIMINATED`. It also sets `ActiveSeasons.endedAt`. It **doesn't** close the season; that's the second step, `POST /admin/closeSeason` (#122).
 - `computeSeasonFinale` (admin, or as part of `closeSeason`): tallies the finale poll and awards `LeaguePointAwards`, at most once per season (`ActiveSeasons.finaleScoredAt`). Values: winner 50, runner-up 30, best dressed 30, Miss Congeniality 20, trade of the season 15, most improved 10, fan favorite 10.
 - `closeSeason` (admin): scores the finale poll if needed, archives the season and sets it `INACTIVE`, in one transaction. Refused until `endOfSeasonUpdate` has run. See [data-model.md](data-model.md#season-archiving).
 - `rescoreEpisode` (admin): replaces a wrongly scored episode's results and points (#148). See [contracts.md](contracts.md).

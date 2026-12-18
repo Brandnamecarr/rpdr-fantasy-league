@@ -1013,7 +1013,8 @@ export const getAllSurveysForUser = async (rawEmail: string) => {
 export const submitFanSurvey = async (
     franchise: string, season: number, episode: number, rawSubmittedBy: string,
     queenOfTheWeek: string, bottomOfTheWeek: string, lipSyncWinner: string,
-    bestDressed: string, worstDressed: string
+    bestDressed: string, worstDressed: string,
+    iconicMoment: string | null = null, cringeMoment: string | null = null
 ) => {
     const submittedBy = normalizeEmail(rawSubmittedBy);
     logger.info('LeagueOps.Service.ts: submitFanSurvey() - storing fan survey response', {franchise, season, episode, submittedBy});
@@ -1030,7 +1031,7 @@ export const submitFanSurvey = async (
     if (!roster) throw new Error('NOT_ELIGIBLE');
 
     return prisma.fanSurveyData.create({
-        data: { surveyId: survey.id, franchise, season, episode, submittedBy, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed },
+        data: { surveyId: survey.id, franchise, season, episode, submittedBy, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed, iconicMoment, cringeMoment },
     });
 };
 
@@ -1054,12 +1055,15 @@ const buildMergedPointUpdate = (roster: Roster, pointsEarned: number, db: Prisma
 };
 
 // Doc: Helper — counts votes per queen for a given field and returns all queens tied for the plurality.
+// Doc: Empty votes (null, e.g. iconicMoment on a response from before #48) don't count; no votes at all returns [].
 const tallyVotes = (responses: { [key: string]: unknown }[], field: string): string[] => {
     const counts: Record<string, number> = {};
     responses.forEach(r => {
-        const val = r[field] as string;
+        const val = r[field];
+        if (typeof val !== 'string' || !val) return;
         counts[val] = (counts[val] || 0) + 1;
     });
+    if (Object.keys(counts).length === 0) return [];
     const maxVotes = Math.max(...Object.values(counts));
     return Object.entries(counts).filter(([, v]) => v === maxVotes).map(([k]) => k);
 };
@@ -1091,8 +1095,10 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
     const lipSyncWins   = tallyVotes(responses, 'lipSyncWinner');
     const bestDressed   = tallyVotes(responses, 'bestDressed');
     const worstDressed  = tallyVotes(responses, 'worstDressed');
+    const iconicQueens  = tallyVotes(responses, 'iconicMoment');
+    const cringeQueens  = tallyVotes(responses, 'cringeMoment');
 
-    logger.info('LeagueOps.Service.ts: computeFanSurvey() - vote results', {queensOfWeek, bottomQueens, lipSyncWins, bestDressed, worstDressed});
+    logger.info('LeagueOps.Service.ts: computeFanSurvey() - vote results', {queensOfWeek, bottomQueens, lipSyncWins, bestDressed, worstDressed, iconicQueens, cringeQueens});
 
     // Build score map
     let scores: Record<string, number> = {};
@@ -1104,6 +1110,8 @@ export const computeFanSurvey = async (franchise: string, season: number, episod
     addScore(lipSyncWins,   FanSurveyPoints.LIP_SYNC_WINNER);
     addScore(bestDressed,   FanSurveyPoints.BEST_DRESSED);
     addScore(worstDressed,  FanSurveyPoints.WORST_DRESSED);
+    addScore(iconicQueens,  FanSurveyPoints.ICONIC_MOMENT);
+    addScore(cringeQueens,  FanSurveyPoints.CRINGE_MOMENT);
 
     // Apply bracket filter when bracketName is supplied
     if (bracketName) {
@@ -1218,6 +1226,8 @@ export const getTalliedFanSurveyResults = async (franchise: string, season: numb
         lipSyncWinner:   tallyVotes(eps, 'lipSyncWinner'),
         bestDressed:     tallyVotes(eps, 'bestDressed'),
         worstDressed:    tallyVotes(eps, 'worstDressed'),
+        iconicMoment:    tallyVotes(eps, 'iconicMoment'),
+        cringeMoment:    tallyVotes(eps, 'cringeMoment'),
     }));
 };
 
@@ -1334,20 +1344,22 @@ export const closeSeason = async (franchise: string, season: number) => {
 };
 
 // Doc: Applies end-of-season league point awards directly to rosters, bypassing the fan survey tally.
-// Doc: Every remaining ACTIVE queen not named as winner/runnerUp is treated as eliminated in the finale:
-// Doc: they take the standard PointManipulation.ELIMINATED penalty and their DB status flips to ELIMINATED.
+// Doc: Finishing places score winner +50, runner-up +30, third +15 and fourth +5 (#48). Third and fourth replace the
+// Doc: elimination penalty and their status flips to ELIMINATED. Every other remaining ACTIVE queen is treated as
+// Doc: eliminated in the finale: she takes the standard PointManipulation.ELIMINATED penalty and her status flips to ELIMINATED.
 // Doc: Winner/runnerUp queens have their status flipped to WINNER/RUNNER_UP. Caller is responsible for
 // Doc: closing the season afterward with POST /admin/closeSeason (#122), which this enables by setting ActiveSeasons.endedAt.
 // Doc: Award categories beyond winner/runnerUp (e.g. bestDressed, missCongeniality, fanFavorite, tradeOfTheSeason, mostImproved
 // Doc: from LeaguePointAwards) can be added as additional optional params later without changing this function's shape.
-// Doc: Args: franchise, season, episode - identifies the finale episode being closed out; winner, runnerUp - queen name(s) receiving each award
+// Doc: Args: franchise, season, episode - identifies the finale episode being closed out; winner, runnerUp, thirdPlace, fourthPlace - queen name(s) receiving each award
 // Doc: Callers are expected to have already validated that winner/runnerUp are known, currently-ACTIVE queens.
 // Doc: Returns: Promise<Roster[] | null> - Updated roster records or null if no rosters found
 export const endOfSeasonUpdate = async (
     franchise: string, season: number, episode: number,
-    winner: string[], runnerUp: string[]
+    winner: string[], runnerUp: string[],
+    thirdPlace: string[] = [], fourthPlace: string[] = []
 ) => {
-    logger.info('LeagueOps.Service.ts: endOfSeasonUpdate() - applying end of season awards', {franchise, season, episode, winner, runnerUp});
+    logger.info('LeagueOps.Service.ts: endOfSeasonUpdate() - applying end of season awards', {franchise, season, episode, winner, runnerUp, thirdPlace, fourthPlace});
 
     try {
         const rosters = await getRostersByFranchiseAndLeague(franchise, season);
@@ -1357,10 +1369,11 @@ export const endOfSeasonUpdate = async (
         }
 
         const queens = await getQueensByFranchiseAndSeason(franchise, season);
-        const namedQueens = new Set([...winner, ...runnerUp]);
+        const namedQueens = new Set([...winner, ...runnerUp, ...thirdPlace, ...fourthPlace]);
         const eliminated = queens
             .filter(q => q.status === QueenStatus.ACTIVE && !namedQueens.has(q.name))
             .map(q => q.name);
+        const placedOut = [...thirdPlace, ...fourthPlace];
 
         let scores: Record<string, number> = {};
         const addScore = (queenNames: string[], pts: number) =>
@@ -1368,6 +1381,8 @@ export const endOfSeasonUpdate = async (
 
         addScore(winner,     LeaguePointAwards.WINNER);
         addScore(runnerUp,   LeaguePointAwards.RUNNER_UP);
+        addScore(thirdPlace, LeaguePointAwards.THIRD_PLACE);
+        addScore(fourthPlace, LeaguePointAwards.FOURTH_PLACE);
         addScore(eliminated, PointManipulation.ELIMINATED);
 
         const updatePromises = rosters.map(roster => {
@@ -1385,10 +1400,10 @@ export const endOfSeasonUpdate = async (
         if (runnerUp.length > 0) {
             await prisma.queen.updateMany({ where: { franchise, season, name: { in: runnerUp } }, data: { status: QueenStatus.RUNNER_UP } });
         }
-        if (eliminated.length > 0) {
-            await prisma.queen.updateMany({ where: { franchise, season, name: { in: eliminated } }, data: { status: QueenStatus.ELIMINATED } });
+        if (eliminated.length > 0 || placedOut.length > 0) {
+            await prisma.queen.updateMany({ where: { franchise, season, name: { in: [...placedOut, ...eliminated] } }, data: { status: QueenStatus.ELIMINATED } });
         }
-        logger.info('LeagueOps.Service.ts: endOfSeasonUpdate() - queen statuses updated', {franchise, season, winner, runnerUp, eliminated});
+        logger.info('LeagueOps.Service.ts: endOfSeasonUpdate() - queen statuses updated', {franchise, season, winner, runnerUp, thirdPlace, fourthPlace, eliminated});
 
         // Marks step 1 done, so POST /admin/closeSeason can run (#122).
         await prisma.activeSeasons.updateMany({ where: { franchise, season }, data: { endedAt: new Date() } });

@@ -305,7 +305,7 @@ describe('archiving keeps fan survey data (#120)', () => {
             { episode: 1, queenOfTheWeek: 'Shea', bottomOfTheWeek: 'Bob', lipSyncWinner: 'Shea', bestDressed: 'Shea', worstDressed: 'Bob' },
         ]);
         expect(await getTalliedFanSurveyResults('USA', 19)).toEqual([
-            { episode: 1, queenOfTheWeek: ['Shea'], bottomOfTheWeek: ['Bob'], lipSyncWinner: ['Shea'], bestDressed: ['Shea'], worstDressed: ['Bob'] },
+            { episode: 1, queenOfTheWeek: ['Shea'], bottomOfTheWeek: ['Bob'], lipSyncWinner: ['Shea'], bestDressed: ['Shea'], worstDressed: ['Bob'], iconicMoment: [], cringeMoment: [] },
         ]);
         expect(db.fanSurveyData.findMany).not.toHaveBeenCalled();
     });

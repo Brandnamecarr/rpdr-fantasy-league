@@ -149,6 +149,9 @@ export interface SubmitFanSurveyBody {
     lipSyncWinner: string;
     bestDressed: string;
     worstDressed: string;
+    // Optional so older clients (the iOS app) can still submit; a missing vote just doesn't count (#48)
+    iconicMoment?: string;
+    cringeMoment?: string;
 }
 
 // Doc: Request body for POST /leagueOps/computeFanSurvey.

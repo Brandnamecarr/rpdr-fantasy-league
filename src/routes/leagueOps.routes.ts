@@ -44,7 +44,7 @@ router.get("/getAllSurveys", leagueOpsController.getAllSurveys);
 router.get("/getSurveyLooks", leagueOpsController.getSurveyLooks);
 // Doc: POST /leagueOps/openFanSurvey - Opens (or updates) a survey window (body: {franchise, season, episode, startDate?, endDate?, runwayTheme?})
 router.post("/openFanSurvey", requireAdmin, leagueOpsController.openFanSurvey);
-// Doc: POST /leagueOps/submitFanSurvey - Store one fan survey response per user per episode (body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed})
+// Doc: POST /leagueOps/submitFanSurvey - Store one fan survey response per user per episode (body: {franchise, season, episode, queenOfTheWeek, bottomOfTheWeek, lipSyncWinner, bestDressed, worstDressed, iconicMoment?, cringeMoment?})
 router.post("/submitFanSurvey", leagueOpsController.submitFanSurvey);
 // Doc: POST /leagueOps/computeFanSurvey - Tally votes and apply point adjustments after the Fri-Thu window closes (body: {franchise, season, episode})
 router.post("/computeFanSurvey", requireAdmin, leagueOpsController.computeFanSurvey);
