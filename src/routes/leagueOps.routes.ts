@@ -3,6 +3,7 @@
 import { Router } from "express";
 import { protect, requireAdmin } from "../util/credentials/TokenManager";
 import * as leagueOpsController from '../controllers/leagueOps.controller';
+import * as pointAdjustmentController from '../controllers/pointAdjustment.controller';
 import { rescoreEpisode } from '../controllers/admin.controller';
 
 const router = Router();
@@ -32,6 +33,12 @@ router.post('/removeUserFromLeague', leagueOpsController.removeUserFromLeague);
 router.post('/deleteLeague', leagueOpsController.deleteLeague);
 // Doc: PUT /leagueOps/assignQueens - League owner only, Manual leagues: replaces a member's queens and keeps their points (body: {leagueName, franchise, season, username, queens})
 router.put('/assignQueens', leagueOpsController.assignQueens);
+// Doc: POST /leagueOps/createPointAdjustment - Owner only: adds or removes points for queens in one league (body: {leagueId, reason, queens, points}) (#173)
+router.post('/createPointAdjustment', pointAdjustmentController.createPointAdjustment);
+// Doc: POST /leagueOps/undoPointAdjustment - Owner only: takes back exactly what an adjustment applied (body: {adjustmentId}) (#173)
+router.post('/undoPointAdjustment', pointAdjustmentController.undoPointAdjustment);
+// Doc: GET /leagueOps/getPointAdjustments?leagueId= - Members only: the league's adjustments, newest first, archived leagues included (#173)
+router.get('/getPointAdjustments', pointAdjustmentController.getPointAdjustments);
 // Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {leagueName, franchise, season})
 router.post("/getAllLeagueRosters", leagueOpsController.getAllRostersByLeague);
 // Doc: POST /leagueOps/increaseLeagueSize - Owner only: sets the maxPlayers cap, up or down but not below the member count (#158) (body: {leagueName, franchise, season, newMaxPlayers})

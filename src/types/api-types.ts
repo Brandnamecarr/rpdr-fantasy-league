@@ -2,7 +2,7 @@
 // Doc: Extends base Express Request types with specific body structures for different endpoints.
 // Doc: Internal (non-HTTP) types live in ./domain-types instead.
 import {Request} from 'express';
-import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode, EpisodeRosterScore, FanSurveyHistory, FanSurveyDataHistory, WorkflowExecution, JobLease } from "@prisma/client";
+import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode, EpisodeRosterScore, FanSurveyHistory, FanSurveyDataHistory, WorkflowExecution, JobLease, LeagueInvite, PointAdjustment, PointAdjustmentScore } from "@prisma/client";
 import { UserTokenPayload, LogEntry } from './domain-types';
 
 export interface LoginRequest extends Request {
@@ -112,6 +112,31 @@ export interface AssignQueensBody {
     season: number;
     username: string;
     queens: string[];
+}
+
+// Doc: Request body for POST /league/inviteLink and /league/resetInviteLink (#172). The caller must own the league.
+export interface InviteLinkBody {
+    leagueId: number;
+}
+
+// Doc: Request body for POST /league/joinByInvite (#172). queens must be absent or [] for a Manual league.
+export interface JoinByInviteBody {
+    code: string;
+    teamName: string;
+    queens?: string[];
+}
+
+// Doc: Request body for POST /leagueOps/createPointAdjustment (#173). points is per queen and may be negative.
+export interface CreatePointAdjustmentBody {
+    leagueId: number;
+    reason: string;
+    queens: string[];
+    points: number;
+}
+
+// Doc: Request body for POST /leagueOps/undoPointAdjustment (#173).
+export interface UndoPointAdjustmentBody {
+    adjustmentId: number;
 }
 
 // Doc: Request body for POST /leagueOps/getAllLeagueRosters (getAllRostersByLeague).
@@ -240,6 +265,9 @@ export interface DatabaseDumpTables {
     leagues: DumpTable<League>;
     rosters: DumpTable<Roster>;
     leagueJoinRequests: DumpTable<LeagueJoinRequest>;
+    leagueInvites: DumpTable<LeagueInvite>;
+    pointAdjustments: DumpTable<PointAdjustment>;
+    pointAdjustmentScores: DumpTable<PointAdjustmentScore>;
     leagueHistory: DumpTable<LeagueHistory>;
     rosterHistory: DumpTable<RosterHistory>;
     notifications: DumpTable<Notification>;

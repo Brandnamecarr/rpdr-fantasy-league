@@ -88,9 +88,10 @@ export const createLeague = async (leaguename: string, rawOwner: string, rawUser
     return newLeague;
 };
 
-// Doc: Deletes a league with every roster and join request associated with it. Neither is a Prisma FK
+// Doc: Deletes a league with every roster and join request associated with it, plus its invite link (#172) and
+// Doc: point adjustments (#173; their scores cascade). Neither rosters nor join requests are a Prisma FK
 // Doc: relation (the tables are linked only by matching franchise, season and leagueName), so cleanup
-// Doc: is manual: all three deletes run in one transaction so they can't partially apply (#163).
+// Doc: is manual: all the deletes run in one transaction so they can't partially apply (#163).
 // Doc: Args: leagueName, franchise, season - the league's key (#116)
 // Doc: Returns: Promise<{ league, deletedRosters, deletedJoinRequests } | null> - The deleted league and counts, or null if the league doesn't exist
 export const deleteLeague = async (leagueName: string, franchise: string, season: number) => {
@@ -103,6 +104,8 @@ export const deleteLeague = async (leagueName: string, franchise: string, season
         prisma.roster.deleteMany({ where: { leagueName, franchise, season } }),
         prisma.leagueJoinRequest.deleteMany({ where: { leagueName, franchise, season } }),
         prisma.league.delete({ where: { id: existing.id } }),
+        prisma.leagueInvite.deleteMany({ where: { leagueId: existing.id } }),
+        prisma.pointAdjustment.deleteMany({ where: { leagueId: existing.id } }),
     ]);
 
     logger.info('League.Service.ts: deleteLeague() - league, rosters and join requests deleted', {leagueName, franchise, season, deletedRosters, deletedJoinRequests});
@@ -202,7 +205,8 @@ export const getInactiveLeaguesByUser = async (email: string) => {
 // Doc: Moves every League/Roster row for a franchise+season into LeagueHistory/RosterHistory, and every
 // Doc: FanSurvey/FanSurveyData row into FanSurveyHistory/FanSurveyDataHistory (#120), then deletes them from the
 // Doc: live tables. Also deletes the season's EpisodeRosterScore ledger rows (#148): their rosters are gone, so the
-// Doc: season's episodes can't be rescored after archiving. Rosters are queried by franchise+season directly (a
+// Doc: season's episodes can't be rescored after archiving. Invite links are deleted (#172); point adjustments stay
+// Doc: where they are, keyed by the league's original id (#173). Rosters are queried by franchise+season directly (a
 // Doc: franchise+season can have many leagues). Idempotent: with nothing live for that franchise+season it writes
 // Doc: nothing. Runs on the given transaction client; the only caller is closeSeason (leagueOps.service.ts), which
 // Doc: runs it in the same transaction as the finale scoring and the INACTIVE status change (#122).
@@ -277,6 +281,7 @@ export const archiveLeagueSeason = async (tx: Prisma.TransactionClient, franchis
         })),
     });
 
+    await tx.leagueInvite.deleteMany({ where: { leagueId: { in: leagues.map(l => l.id) } } });
     await tx.league.deleteMany({ where: { franchise, season } });
     await tx.roster.deleteMany({ where: { franchise, season } });
     await tx.episodeRosterScore.deleteMany({ where: { franchise, season } });

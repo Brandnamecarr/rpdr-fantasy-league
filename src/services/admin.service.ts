@@ -16,6 +16,7 @@ export const TABLE_REGISTRY: Record<string, { fetchAll: () => Promise<Record<str
     rosters:                { fetchAll: () => prisma.roster.findMany() },
     leagueHistory:          { fetchAll: () => prisma.leagueHistory.findMany() },
     rosterHistory:          { fetchAll: () => prisma.rosterHistory.findMany() },
+    pointAdjustments:       { fetchAll: () => prisma.pointAdjustment.findMany() },
     notifications:          { fetchAll: () => prisma.notification.findMany() },
     queens:                 { fetchAll: () => prisma.queen.findMany() },
     activeSeasons:          { fetchAll: () => prisma.activeSeasons.findMany() },
@@ -90,7 +91,7 @@ const dumpTable = <K extends keyof DatabaseDumpTables, M extends Prisma.ModelNam
 // Doc: Every Prisma model, in foreign-key order: parents before children. This one list drives the
 // Doc: dump, the restore's wipe (reverse order), its inserts (this order) and the sequence resets,
 // Doc: so they can't diverge. Real FKs: Membership.userId -> User.id, FanSurveyData.surveyId ->
-// Doc: FanSurvey.id; Notification.joinRequestId points at LeagueJoinRequest without an FK.
+// Doc: FanSurvey.id, PointAdjustmentScore.adjustmentId -> PointAdjustment.id; Notification.joinRequestId points at LeagueJoinRequest without an FK.
 // Doc: When you add a model, add its entry here and its key to DatabaseDumpTables (api-types.ts);
 // Doc: the guard below fails the build until you do. A model with @@map needs its table name here.
 const DUMP_TABLES = [
@@ -127,6 +128,24 @@ const DUMP_TABLES = [
         fetchAll: () => prisma.leagueJoinRequest.findMany(),
         wipe: () => prisma.leagueJoinRequest.deleteMany(),
         insert: (records) => prisma.leagueJoinRequest.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueInvites', model: 'LeagueInvite', idColumn: 'id',
+        fetchAll: () => prisma.leagueInvite.findMany(),
+        wipe: () => prisma.leagueInvite.deleteMany(),
+        insert: (records) => prisma.leagueInvite.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'pointAdjustments', model: 'PointAdjustment', idColumn: 'id',
+        fetchAll: () => prisma.pointAdjustment.findMany(),
+        wipe: () => prisma.pointAdjustment.deleteMany(),
+        insert: (records) => prisma.pointAdjustment.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'pointAdjustmentScores', model: 'PointAdjustmentScore', idColumn: 'id',
+        fetchAll: () => prisma.pointAdjustmentScore.findMany(),
+        wipe: () => prisma.pointAdjustmentScore.deleteMany(),
+        insert: (records) => prisma.pointAdjustmentScore.createMany({ data: records }),
     }),
     dumpTable({
         key: 'leagueHistory', model: 'LeagueHistory', idColumn: 'id',

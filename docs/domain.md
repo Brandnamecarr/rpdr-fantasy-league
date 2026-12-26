@@ -18,6 +18,8 @@
 | **Look** | A queen's runway photo for an episode. The fan survey's "dressed" categories show these. | S3 `images/<franchise>/<season>/weekly-survey/<episode>/<Queen Name>.<ext>`, uploaded by LookFinder and listed by `GET /leagueOps/getSurveyLooks` |
 | **Season finale poll** | A one-time vote per user per season on the season awards (winner, runner-up, Miss Congeniality, and so on). It opens for 7 days (`SEASON_FINALE_SURVEY_WINDOW_DAYS`). | `SeasonFinaleResponse` |
 | **Join request** | A request to join a league that the owner approves or denies, as an alternative to joining instantly. | `LeagueJoinRequest` |
+| **Invite link** | A league's shareable link. Whoever opens it signs in, picks a team and joins without approval. The owner can reset it, which kills the old link (#172). | `LeagueInvite` |
+| **Point adjustment** | Points the league owner adds or removes for queens by hand, with a reason (#173). | `PointAdjustment` |
 | **Membership** | A paid tier, **shelved** (#159). Stripe isn't integrated, the `/subscription` routes aren't mounted, and the 1-league free-tier cap is lifted, so any user may own or join any number of leagues. | `Membership`, `subscription.service.ts` (unreferenced) |
 | **Workflow** | An admin-run job with an ordered list of steps (backup, scrape looks, send email…). | `src/workflows/` |
 
@@ -54,6 +56,10 @@ This runs automatically: `surveyScheduler` checks every 10 minutes, and once on 
 Queen of the Week +10, Bottom of the Week -5, Lip Sync Winner +20, Best Dressed (Toot) +20, Worst Dressed (Boot) -5, Iconic Moment +15, Cringe Moment -5. Iconic and Cringe Moment were added in #48: responses from before then have them null, and an empty vote doesn't count.
 
 The `FanSurvey.computed` flag makes sure a survey is computed only once. A survey with no responses is skipped.
+
+### Manual adjustments (league owner, #173)
+
+The owner picks queens, a reason and a number of points, positive or negative. Every roster **in that league** gets the points once per picked queen it has at that moment; later roster changes don't move them. The total is floored at 0, and undo reverses what was really applied. Only `currentPoints` changes: `pointUpdates` keeps weekly entries only.
 
 ### End of season
 

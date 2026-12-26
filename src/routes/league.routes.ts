@@ -3,6 +3,7 @@
 import { Router } from "express";
 import { protect } from "../util/credentials/TokenManager";
 import * as leagueController from "../controllers/league.controller";
+import * as inviteController from "../controllers/invite.controller";
 
 const router = Router();
 
@@ -23,5 +24,13 @@ router.post("/getLeague", leagueController.getLeague);
 // Doc: POST /league/createLeague - Creates a league owned by the caller (body: {leagueName, users, maxPlayers, maxQueensPerTeam, teamName, franchise, season, queens, queenSelectionMode? ('OPEN' | 'MANUAL', default OPEN, locked after creation)}). maxQueensPerTeam is the exact pick per team (per bracket in a bracket season); an OPEN create must send exactly that many queens. Any `owner` is ignored
 router.post("/createLeague", leagueController.createLeague);
 
+// Doc: POST /league/inviteLink - Owner only: returns the league's invite code, creating it on first use (body: {leagueId}) (#172)
+router.post("/inviteLink", inviteController.getInviteLink);
+// Doc: POST /league/resetInviteLink - Owner only: replaces the invite code, so the old link stops working (body: {leagueId}) (#172)
+router.post("/resetInviteLink", inviteController.resetInviteLink);
+// Doc: GET /league/getInvitedLeague?code= - The league an invite opens, without emails; 404 invalid code, 409 full, season over or already a member (#172)
+router.get("/getInvitedLeague", inviteController.getInvitedLeague);
+// Doc: POST /league/joinByInvite - Joins the caller at once, without owner approval (body: {code, teamName, queens?}) (#172)
+router.post("/joinByInvite", inviteController.joinByInvite);
 
 export default router;

@@ -65,4 +65,6 @@ To check a route is admin-only without the full app, find it on the router and c
 | User endpoints never return `password` | `createUser.test.ts` |
 | `weeklyUpdate` and `weeklySurvey` can't double-score | `scoringRerun.test.ts` |
 | Rescoring, Close season, survey history | `rescoreAndCloseSeason.test.ts` |
+| Invite links and joining without approval | `inviteLink.test.ts` |
+| Point adjustments, the 0 floor and undo | `pointAdjustment.test.ts` |
 | Scheduler lease and workflow status in the database | `multiInstanceJobs.test.ts` |
