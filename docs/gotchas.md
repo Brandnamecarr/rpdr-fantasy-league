@@ -21,6 +21,9 @@
 - `weeklySurvey` is refused with 409 for an episode that already has a `WeeklySurveyResult` row (#147).
 - Ending a season is two admin steps (#122): `endOfSeasonUpdate` after the finale airs, then **Close season** (`POST /admin/closeSeason`) once the finale poll closes. Close season refuses to run before step 1, and scores the finale poll before it archives. `endOfSeasonUpdate` itself isn't guarded against a rerun.
 
+- **Never push anything but episode points into `Roster.pointUpdates`.** Fan survey points merge into its last entry, and rescoring edits entries by index. Point adjustments live in their own tables for this reason (#173).
+- Scoring reads rosters and then writes totals without locking them, so a point adjustment made in the same instant as a scoring run can be overwritten.
+
 ## Runtime
 
 - A workflow run lives in the process that started it. If that process stops mid-run (a redeploy), its `WorkflowExecution` row stays `running` until it is pruned after 7 days.

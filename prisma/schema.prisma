@@ -143,6 +143,43 @@ model LeagueJoinRequest {
   @@index([requester])
 }
 
+// Doc: A league's one invite link (#172). Anyone signed in who has the code can join without approval, so only
+// Doc: the owner's routes return it. Resetting replaces the code. Deleted with the league or when its season is archived.
+model LeagueInvite {
+  id        Int      @id @default(autoincrement())
+  leagueId  Int      @unique
+  code      String   @unique
+  createdAt DateTime @default(now())
+}
+
+// Doc: Points a league owner added or removed by hand for queens (#173). leagueId is League.id, which archiving
+// Doc: keeps as LeagueHistory.originalLeagueId, so adjustments stay readable after a season closes.
+// Doc: points is per queen. An undone adjustment keeps its row, with undoneAt set.
+model PointAdjustment {
+  id        Int       @id @default(autoincrement())
+  leagueId  Int
+  reason    String
+  queens    String[]
+  points    Int
+  createdAt DateTime  @default(now())
+  undoneAt  DateTime?
+
+  scores PointAdjustmentScore[]
+
+  @@index([leagueId])
+}
+
+// Doc: What one adjustment did to one roster: the points applied after the 0 floor. Undo reverses exactly this (#173).
+model PointAdjustmentScore {
+  id             Int             @id @default(autoincrement())
+  adjustmentId   Int
+  adjustment     PointAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  rosterRecordId Int
+  applied        Int
+
+  @@unique([adjustmentId, rosterRecordId])
+}
+
 model Queen {
   queenId   Int         @id @default(autoincrement())
   franchise String

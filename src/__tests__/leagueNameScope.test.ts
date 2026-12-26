@@ -15,6 +15,8 @@ jest.mock('../db/prisma.client', () => ({
         roster: { findMany: jest.fn(), deleteMany: jest.fn() },
         rosterHistory: { findMany: jest.fn() },
         leagueJoinRequest: { deleteMany: jest.fn() },
+        leagueInvite: { deleteMany: jest.fn() },
+        pointAdjustment: { deleteMany: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({

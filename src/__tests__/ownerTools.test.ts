@@ -11,6 +11,8 @@ jest.mock('../db/prisma.client', () => ({
         league: { findFirst: jest.fn(), update: jest.fn(), delete: jest.fn() },
         roster: { deleteMany: jest.fn() },
         leagueJoinRequest: { deleteMany: jest.fn() },
+        leagueInvite: { deleteMany: jest.fn() },
+        pointAdjustment: { deleteMany: jest.fn() },
         activeSeasons: { findUnique: jest.fn() },
     },
 }));
