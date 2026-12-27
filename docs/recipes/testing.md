@@ -67,4 +67,5 @@ To check a route is admin-only without the full app, find it on the router and c
 | Rescoring, Close season, survey history | `rescoreAndCloseSeason.test.ts` |
 | Invite links and joining without approval | `inviteLink.test.ts` |
 | Point adjustments, the 0 floor and undo | `pointAdjustment.test.ts` |
+| Admin-only reads, members-only league reads, no emails on the Leaderboard (#169) | `objectLevelAuth.test.ts` |
 | Scheduler lease and workflow status in the database | `multiInstanceJobs.test.ts` |

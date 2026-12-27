@@ -211,23 +211,28 @@ export const assignQueens = async (req: AuthRequest<AssignQueensBody>, res: Resp
     }
 };
 
-// Doc: Retrieves all team rosters for a specific league.
+// Doc: Retrieves all team rosters for a specific league, live or archived, for its owner, a member or an admin only (#169).
 // Doc: Body: {leagueName, franchise, season} (#116: the same name can exist in another season). 400 without all three.
+// Doc: Returns: 200 RosterWithDisplayName[] (each roster has displayName; [] for a league with no rosters);
+// Doc: 403 for anyone but the owner, a member or an admin; 404 for an unknown league
 // Doc: Route: POST /leagueOps/getAllLeagueRosters
-export const getAllRostersByLeague = async (req: Request<unknown, unknown, GetRostersByLeagueBody>, res: Response) => {
+export const getAllRostersByLeague = async (req: AuthRequest<GetRostersByLeagueBody>, res: Response) => {
     const key = readLeagueKey(req.body);
     if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
     const { leagueName } = key;
     logger.debug('LeagueOps.Controller.ts: Finding roster for league: ', {...key});
     try {
-        const result = await leagueOpsService.getAllRostersByLeague(key.leagueName, key.franchise, key.season);
+        const result = await leagueOpsService.getAllRostersByLeague(req.user!.email, key);
         if(!result) {
-            logger.debug(`LeagueOps.Controller.ts: No rosters found for league ${leagueName}`);
-            return res.status(404).json({Error: `No rosters found for league ${leagueName}`});
+            logger.debug(`LeagueOps.Controller.ts: League not found: ${leagueName}`);
+            return res.status(404).json({Error: 'League not found'});
         }
         logger.debug('LeagueOps.Controller.ts: Returning rosters for league', {leagueName, count: result.length});
         res.status(200).json(result);
     } catch(error) {
+        if ((error as CaughtError)?.message === 'NOT_A_MEMBER') {
+            return res.status(403).json({ Error: "Only the league's members can see its rosters" });
+        }
         logger.error('LeagueOps.Controller.ts: error in getAllRostersByLeague: ', {error});
         res.status(500).json({Error: 'Error fetching rosters for league'});
     }
@@ -252,9 +257,10 @@ export const getAllRosters = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Retrieves all rosters filtered by specific franchise and season.
-// Doc: Args: req (Request) - Express request object with query parameters franchise (string) and season (number), res (Response) - Express response object
-// Doc: Route: Likely GET /league-ops/rosters?franchise=US&season=16
+// Doc: Retrieves all rosters of a franchise and season for the cross-league Leaderboard.
+// Doc: Args: req (Request) - query parameters franchise (string) and season (number)
+// Doc: Returns: 200 LeaderboardRoster[] - no emails (no username); displayName instead (#169)
+// Doc: Route: GET /leagueOps/getRostersByFranchiseAndSeason?franchise=US&season=16
 export const getRostersByFranchiseAndSeason = async (req: Request, res: Response) => {
     const franchise = req.query.franchise as string || undefined;
     const seasonParam = req.query.season;
@@ -267,11 +273,7 @@ export const getRostersByFranchiseAndSeason = async (req: Request, res: Response
     }
     
     try {
-        let rosters = await leagueOpsService.getRostersByFranchiseAndLeague(franchise, season);
-        if(!rosters) {
-            logger.error(`LeagueOps.Controller.ts: Error getting rosters by franchise and season from database`);
-            return res.status(404).json({Error: "Error getting rosters from database"});
-        }
+        const rosters = await leagueOpsService.getLeaderboardRosters(franchise, season);
         logger.debug(`LeagueOps.Controller.ts: got rosters matching franchise and season from table`);
         res.status(200).json(rosters);
     } catch(error) {

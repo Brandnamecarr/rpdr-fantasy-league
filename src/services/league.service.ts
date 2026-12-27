@@ -3,6 +3,8 @@ import prisma from "../db/prisma.client";
 import { AvailableLeague, AvailableLeaguesPage } from "../types/api-types";
 import logger from "../util/logger/LoggerImpl";
 import { normalizeEmail, normalizeEmails } from '../util/email/normalizeEmail';
+import { isAdminUser } from '../util/credentials/TokenManager';
+import { LeagueKey } from '../util/league/leagueKey';
 
 // Doc: Queries the database for a specific league by name, franchise, and season.
 // Doc: Args: leaguename (string) - The league name, franchise (string) - The franchise name, season (number) - The season number
@@ -16,6 +18,37 @@ export const getLeague = (leaguename: string, franchise: string, season: number)
             season: season,
         },
     });  
+};
+
+// Doc: Checks that the caller may see a league (#169): its owner, a member, or an admin (ADMIN_EMAIL or
+// Doc: User.isAdmin) pass. The admin lookup only runs for non-members.
+// Doc: Args: rawEmail (string) - the caller's email, league ({ owner, users }) - a live or archived league
+// Doc: Throws: Error('NOT_A_MEMBER') for anyone else
+export const assertCanViewLeague = async (rawEmail: string, league: { owner: string; users: string[] }): Promise<void> => {
+    const email = normalizeEmail(rawEmail);
+    if (league.owner === email || league.users.includes(email)) return;
+    if (await isAdminUser(email)) return;
+    throw new Error('NOT_A_MEMBER');
+};
+
+// Doc: Loads a league by its full key for a caller who must be its owner, a member or an admin (#169).
+// Doc: Returns: Promise<League | null> - null for an unknown league
+// Doc: Throws: Error('NOT_A_MEMBER') when the caller may not see it
+export const getLeagueForViewer = async (rawEmail: string, key: LeagueKey) => {
+    const league = await getLeague(key.leagueName, key.franchise, key.season);
+    if (!league) return null;
+    await assertCanViewLeague(rawEmail, league);
+    return league;
+};
+
+// Doc: True when a league with exactly this (franchise, season, leagueName) exists, the same match as the
+// Doc: @@unique([franchise, season, leagueName]) constraint. createLeague's 409 stays the real guard (#169).
+export const isLeagueNameTaken = async (key: LeagueKey): Promise<boolean> => {
+    const row = await prisma.league.findFirst({
+        where: { leagueName: key.leagueName, franchise: key.franchise, season: key.season },
+        select: { id: true },
+    });
+    return !!row;
 };
 
 // Doc: Helper function that creates a new roster record in the database.

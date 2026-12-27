@@ -3,22 +3,23 @@ import * as leagueService from "../services/league.service";
 import logger from "../util/logger/LoggerImpl";
 // SUBSCRIPTION-SHELVED: see #159
 // import { isOverFreeLeagueLimit } from "../services/subscription.service";
-import { AuthRequest, CreateLeagueInput } from "../types/api-types";
+import { AuthRequest, CreateLeagueInput, LeagueNameTakenResponse } from "../types/api-types";
 import { QueenSelectionMode } from "@prisma/client";
 import { isQueensAbsentOrEmpty, validateRegistrationQueens } from "../services/leagueOps.service";
 import { normalizeEmail } from "../util/email/normalizeEmail";
-import { readLeagueKey, LEAGUE_KEY_REQUIRED, isUniqueViolation } from "../util/league/leagueKey";
+import { LeagueKey, readLeagueKey, LEAGUE_KEY_REQUIRED, isUniqueViolation } from "../util/league/leagueKey";
 
-// Doc: Retrieves a specific league record by league name, franchise, and season.
-// Doc: Args: req (Request) - Express request object with body containing {leagueName: string, franchise: string, season: number}, res (Response) - Express response object
-// Doc: Route: Likely POST /league or POST /league/get
-export const getLeague = async (req: Request, res: Response) => {
+// Doc: Retrieves a specific league record by league name, franchise, and season, for its owner, a member or an admin only (#169).
+// Doc: Args: req (AuthRequest) - body {leagueName: string, franchise: string, season: number}; caller from req.user.email
+// Doc: Returns: 200 League; 400 without the full key; 403 for anyone else; 404 unknown league
+// Doc: Route: POST /league/getLeague
+export const getLeague = async (req: AuthRequest<Partial<LeagueKey>>, res: Response) => {
     const {leagueName, franchise, season} = req.body;
     logger.debug('League.Controller.ts: getLeague() with param: ', {leagueName: leagueName, franchise: franchise, season: season});
     const key = readLeagueKey(req.body);
     if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
     try {
-        const leagueRecord = await leagueService.getLeague(key.leagueName, key.franchise, key.season);
+        const leagueRecord = await leagueService.getLeagueForViewer(req.user!.email, key);
         if(!leagueRecord) {
             logger.error('League.Controller.ts: did not get any records back');
             return res.status(404).json({Error: `Did not find any leagues with name ${leagueName}`});
@@ -26,8 +27,28 @@ export const getLeague = async (req: Request, res: Response) => {
         logger.debug('League.Controller.ts: successfully loaded record from database');
         res.json(leagueRecord);
     } catch (error) {
+        if ((error as Error)?.message === 'NOT_A_MEMBER') {
+            return res.status(403).json({ Error: "Only the league's members can see this league" });
+        }
         logger.error('League.Controller.ts: error loading record returning 500: ', {error});
         res.status(500).json({Error: 'Error getting league by name'});
+    }
+};
+
+// Doc: Tells whether a league name is used in a franchise and season, and returns no other league data (#169).
+// Doc: Args: req (AuthRequest) - query ?franchise=&season=&leagueName=
+// Doc: Returns: 200 { taken: boolean }; 400 without all three; 500 on a lookup failure
+// Doc: Route: GET /league/isLeagueNameTaken
+export const isLeagueNameTaken = async (req: AuthRequest, res: Response) => {
+    const key = readLeagueKey(req.query);
+    if (!key) return res.status(400).json({ Error: LEAGUE_KEY_REQUIRED });
+    try {
+        const taken = await leagueService.isLeagueNameTaken(key);
+        const body: LeagueNameTakenResponse = { taken };
+        return res.status(200).json(body);
+    } catch (error) {
+        logger.error('League.Controller.ts: isLeagueNameTaken() failed', {error});
+        return res.status(500).json({ Error: 'Unable to check the league name' });
     }
 };
 

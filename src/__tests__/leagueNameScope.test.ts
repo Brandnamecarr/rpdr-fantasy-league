@@ -14,6 +14,8 @@ jest.mock('../db/prisma.client', () => ({
         league: { findFirst: jest.fn(), delete: jest.fn() },
         roster: { findMany: jest.fn(), deleteMany: jest.fn() },
         rosterHistory: { findMany: jest.fn() },
+        leagueHistory: { findFirst: jest.fn() },
+        user: { findMany: jest.fn(), findUnique: jest.fn() },
         leagueJoinRequest: { deleteMany: jest.fn() },
         leagueInvite: { deleteMany: jest.fn() },
         pointAdjustment: { deleteMany: jest.fn() },
@@ -31,6 +33,8 @@ const db = prisma as unknown as {
     league: Record<'findFirst' | 'delete', M>;
     roster: Record<'findMany' | 'deleteMany', M>;
     rosterHistory: { findMany: M };
+    leagueHistory: { findFirst: M };
+    user: Record<'findMany' | 'findUnique', M>;
     leagueJoinRequest: { deleteMany: M };
 };
 
@@ -83,16 +87,34 @@ describe('routes that find a league by name require franchise and season (#116)'
         expect(db.league.findFirst).not.toHaveBeenCalled();
     });
 
-    it('getAllLeagueRosters filters live rosters and the history fallback by the full key', async () => {
-        db.roster.findMany.mockResolvedValue([]);
-        db.rosterHistory.findMany.mockResolvedValue([{ recordId: 1 }]);
+    it("getAllLeagueRosters reads an archived league's RosterHistory by the full key", async () => {
+        db.league.findFirst.mockResolvedValue(null);
+        db.leagueHistory.findFirst.mockResolvedValue({ owner: OWNER, users: [OWNER] });
+        db.rosterHistory.findMany.mockResolvedValue([{ recordId: 1, username: OWNER }]);
+        db.user.findMany.mockResolvedValue([]);
+        const res = mockRes();
+
+        await leagueOpsController.getAllRostersByLeague(asReq(KEY), res);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(db.league.findFirst).toHaveBeenCalledWith({ where: KEY, select: { owner: true, users: true } });
+        expect(db.leagueHistory.findFirst).toHaveBeenCalledWith({ where: KEY, select: { owner: true, users: true } });
+        expect(db.rosterHistory.findMany).toHaveBeenCalledWith({ where: KEY });
+        expect(db.roster.findMany).not.toHaveBeenCalled();
+    });
+
+    it('getAllLeagueRosters reads a live league\'s rosters by the full key', async () => {
+        db.league.findFirst.mockResolvedValue({ owner: OWNER, users: [OWNER] });
+        db.roster.findMany.mockResolvedValue([{ recordId: 1, username: OWNER }]);
+        db.user.findMany.mockResolvedValue([]);
         const res = mockRes();
 
         await leagueOpsController.getAllRostersByLeague(asReq(KEY), res);
 
         expect(res.status).toHaveBeenCalledWith(200);
         expect(db.roster.findMany).toHaveBeenCalledWith({ where: KEY });
-        expect(db.rosterHistory.findMany).toHaveBeenCalledWith({ where: KEY });
+        expect(db.leagueHistory.findFirst).not.toHaveBeenCalled();
+        expect(db.rosterHistory.findMany).not.toHaveBeenCalled();
     });
 
     it('admin deleteLeague deletes only that season\'s league and rosters', async () => {

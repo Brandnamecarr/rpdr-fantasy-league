@@ -1,6 +1,6 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
-import { normalizeEmail, normalizeEmails } from '../util/email/normalizeEmail';
+import { normalizeEmail } from '../util/email/normalizeEmail';
 import {League, User, Roster} from '@prisma/client';
 
 // Doc: Queries the database for all user records.
@@ -120,17 +120,6 @@ export const getUserRecord = async (email: string) => {
     };
 
     return collectedData;
-};
-
-// Doc: Retrieves display names for a list of user emails.
-// Doc: Args: emails (string[]) - Array of email addresses to look up
-// Doc: Returns: Promise<{email: string, displayName: string | null}[]> - Array of email/displayName pairs
-export const getDisplayNames = async (emails: string[]) => {
-    logger.debug('User.Service.ts: getDisplayNames() - fetching display names', {count: emails.length});
-    return prisma.user.findMany({
-        where: { email: { in: normalizeEmails(emails) } },
-        select: { email: true, displayName: true },
-    });
 };
 
 // Doc: Updates a user's display name in the database.

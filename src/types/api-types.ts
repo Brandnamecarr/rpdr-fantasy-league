@@ -146,6 +146,19 @@ export interface GetRostersByLeagueBody {
     season: number;
 }
 
+// Doc: Response row of POST /leagueOps/getAllLeagueRosters: a live or archived roster plus its owner's
+// Doc: display name (null when unset or no account) (#169).
+export type RosterWithDisplayName = (Roster | RosterHistory) & { displayName: string | null };
+
+// Doc: Response row of GET /leagueOps/getRostersByFranchiseAndSeason (the Leaderboard): no email,
+// Doc: the owner's display name instead (#169).
+export type LeaderboardRoster = Omit<Roster, 'username'> & { displayName: string | null };
+
+// Doc: Response of GET /league/isLeagueNameTaken (#169).
+export interface LeagueNameTakenResponse {
+    taken: boolean;
+}
+
 // Doc: Request body for POST /admin/deleteLeague and POST /leagueOps/deleteLeague (#163).
 export interface DeleteLeagueBody {
     leagueName: string;

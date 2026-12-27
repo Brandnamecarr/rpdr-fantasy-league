@@ -25,6 +25,14 @@ export const ADMIN_EMAILS = (process.env.ADMIN_EMAIL ?? '')
 export const isAdminEmail = (email?: string | null): boolean =>
     !!email && ADMIN_EMAILS.includes(normalizeEmail(email));
 
+// Doc: The one definition of "admin" (#169): in the ADMIN_EMAIL allowlist, or User.isAdmin = true.
+// Doc: Used by requireAdmin and by league membership checks (league.service.assertCanViewLeague). Throws on a lookup failure.
+export const isAdminUser = async (email: string): Promise<boolean> => {
+    if (isAdminEmail(email)) return true;
+    const user = await prisma.user.findUnique({ where: { email: normalizeEmail(email) }, select: { isAdmin: true } });
+    return !!user?.isAdmin;
+};
+
 
 // Doc: Secret key for JWT signing — must be set via JWT_SECRET env var.
 //      Throws at startup in production if missing so misconfigured deploys fail fast.
@@ -169,7 +177,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
 };
 
 // Doc: Express middleware for routes only admins may call. Mount it AFTER `protect` (it reads req.user).
-// Doc: A caller is an admin if their JWT email is in the ADMIN_EMAIL allowlist (isAdminEmail) or their
+// Doc: A caller is an admin per isAdminUser: their JWT email is in the ADMIN_EMAIL allowlist or their
 // Doc: User row has isAdmin = true. The admin panel's JWT from GET /admin/getJwt is issued for an
 // Doc: ADMIN_EMAIL account, so admin-panel calls pass.
 // Doc: Returns: calls next() for admins; 403 for authenticated non-admins; 401 if protect didn't run; 500 on lookup failure
@@ -179,12 +187,8 @@ export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFu
         logger.error('TokenManager.requireAdmin() -> no authenticated user; mount protect first', {method: req.method, path: req.originalUrl});
         return res.status(401).json({Error: 'Not Authorized or no token present'});
     }
-    if (isAdminEmail(email)) {
-        return next();
-    }
     try {
-        const user = await prisma.user.findUnique({ where: { email: normalizeEmail(email) }, select: { isAdmin: true } });
-        if (user?.isAdmin) {
+        if (await isAdminUser(email)) {
             return next();
         }
     } catch (error) {
