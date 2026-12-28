@@ -10,9 +10,9 @@ const router = Router();
 // Doc: Middleware to protect all routes in this router with JWT authentication
 router.use(protect);
 
-// Doc: GET /leagueOps/getAllRosters - Retrieves all rosters in the database
-router.get("/getAllRosters", leagueOpsController.getAllRosters);
-// Doc: GET /leagueOps/getRostersByFranchiseAndSeason?franchise=US&season=16 - Retrieves rosters by franchise and season
+// Doc: GET /leagueOps/getAllRosters - Admin only: retrieves all rosters in the database; 403 for non-admins (#169)
+router.get("/getAllRosters", requireAdmin, leagueOpsController.getAllRosters);
+// Doc: GET /leagueOps/getRostersByFranchiseAndSeason?franchise=US&season=16 - Retrieves rosters by franchise and season for the Leaderboard: no username (email), displayName instead (#169)
 router.get("/getRostersByFranchiseAndSeason", leagueOpsController.getRostersByFranchiseAndSeason);
 // Doc: GET /leagueOps/getEpisodeHistory?franchise=&season= - Returns all EpisodeResult records for a franchise/season
 router.get("/getEpisodeHistory", leagueOpsController.getEpisodeHistory);
@@ -39,7 +39,7 @@ router.post('/createPointAdjustment', pointAdjustmentController.createPointAdjus
 router.post('/undoPointAdjustment', pointAdjustmentController.undoPointAdjustment);
 // Doc: GET /leagueOps/getPointAdjustments?leagueId= - Members only: the league's adjustments, newest first, archived leagues included (#173)
 router.get('/getPointAdjustments', pointAdjustmentController.getPointAdjustments);
-// Doc: POST /leagueOps/getAllLeagueRosters - Retrieves all rosters for a specific league (body: {leagueName, franchise, season})
+// Doc: POST /leagueOps/getAllLeagueRosters - Members only (owner, member or admin): all rosters for a league, live or archived, each with displayName (body: {leagueName, franchise, season}); 403 otherwise, 404 unknown league (#169)
 router.post("/getAllLeagueRosters", leagueOpsController.getAllRostersByLeague);
 // Doc: POST /leagueOps/increaseLeagueSize - Owner only: sets the maxPlayers cap, up or down but not below the member count (#158) (body: {leagueName, franchise, season, newMaxPlayers})
 router.post("/increaseLeagueSize", leagueOpsController.increaseLeagueSize);

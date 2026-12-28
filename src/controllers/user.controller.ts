@@ -148,25 +148,6 @@ export const authenticateUser = async (req: Request, res: Response) => {
     }
 };
 
-// Doc: Retrieves display names for a list of user emails.
-// Doc: Args: req (Request) - body containing {emails: string[]}, res (Response)
-// Doc: Route: POST /users/getDisplayNames
-export const getDisplayNames = async (req: Request, res: Response) => {
-    const { emails } = req.body;
-    if (!emails || !Array.isArray(emails)) {
-        logger.error('User.Controller.ts: getDisplayNames() - emails array missing or invalid');
-        return res.status(400).json({ Error: 'emails array is required' });
-    }
-    logger.debug('User.Controller.ts: getDisplayNames() - request received', {count: emails.length});
-    try {
-        const result = await userService.getDisplayNames(emails);
-        return res.status(200).json(result);
-    } catch (error) {
-        logger.error('User.Controller.ts: getDisplayNames() - unexpected error', {error});
-        return res.status(500).json({ Error: 'Error fetching display names' });
-    }
-};
-
 // Doc: Updates the display name for the authenticated user.
 // Doc: Args: req (AuthRequest) - Express request with JWT user, res (Response) - Express response object
 // Doc: Route: PATCH /users/displayName

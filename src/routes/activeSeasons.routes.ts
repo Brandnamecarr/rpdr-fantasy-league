@@ -20,8 +20,8 @@ router.get("/getAllSeasons", activeSeasonsController.getAllSeasons);
 
 // Doc: POST /activeSeasons/addSeason - Creates a new season record (body: {franchise, season, isUsingBrackets?, bracketCount?})
 router.post("/addSeason", requireAdmin, activeSeasonsController.addSeason);
-// Doc: POST /activeSeasons/updateSeason - Updates a season's activity status (body: {franchise, season, status})
-router.post("/updateSeason", activeSeasonsController.updateSeason);
+// Doc: POST /activeSeasons/updateSeason - Admin only: updates a season's activity status (body: {franchise, season, status}); 403 for non-admins (#169)
+router.post("/updateSeason", requireAdmin, activeSeasonsController.updateSeason);
 
 // Doc: POST /activeSeason/addBracket - Creates a bracket record (body: {franchise, season, bracketName, queens})
 router.post("/addBracket", requireAdmin, activeSeasonsController.addBracket);

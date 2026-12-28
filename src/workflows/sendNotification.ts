@@ -6,8 +6,7 @@
 // Doc: passed through POST /admin/workflows/execute.
 import logger from '../util/logger/LoggerImpl';
 import prisma from '../db/prisma.client';
-import { getDisplayNames } from '../services/user.service';
-import { normalizeNotificationSource } from '../util/email/normalizeEmail';
+import { normalizeEmails, normalizeNotificationSource } from '../util/email/normalizeEmail';
 import { WorkflowDefinition, WorkflowInput, SendNotificationInput } from '../types/domain-types';
 
 // Doc: Narrows/validates the generic WorkflowInput bag into the shape SendNotification needs. Throws
@@ -34,7 +33,10 @@ function parseSendNotificationInput(input?: WorkflowInput): SendNotificationInpu
 // Doc: exist. Shared by both steps so each one stays independent/idempotent rather than passing state
 // Doc: between them.
 async function resolveRecipients(notifInput: SendNotificationInput): Promise<string[]> {
-    const matches = await getDisplayNames(notifInput.recipients);
+    const matches = await prisma.user.findMany({
+        where: { email: { in: normalizeEmails(notifInput.recipients) } },
+        select: { email: true },
+    });
     return matches.map(u => u.email);
 }
 

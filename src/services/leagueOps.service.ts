@@ -2,13 +2,14 @@ import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
 import { normalizeEmail } from '../util/email/normalizeEmail';
 
-import { getLeague, deleteLeague, archiveLeagueSeason } from "./league.service";
+import { getLeague, deleteLeague, archiveLeagueSeason, assertCanViewLeague } from "./league.service";
 import { getSeasonRecord } from "./activeSeasons.service";
 import { getByFranchiseAndSeason as getQueensByFranchiseAndSeason } from "./queen.service";
 // SUBSCRIPTION-SHELVED: see #159
 // import { isOverFreeLeagueLimit } from "./subscription.service";
 import * as notificationService from "./notification.service";
-import {League, Roster, User, BracketName, Prisma} from '@prisma/client';
+import {League, Roster, RosterHistory, User, BracketName, Prisma} from '@prisma/client';
+import { RosterWithDisplayName, LeaderboardRoster } from '../types/api-types';
 import { TalliedEpisodeSurvey, FanSurveyComputeResult } from '../types/domain-types';
 import { LeagueKey, isUniqueViolation } from '../util/league/leagueKey';
 import {WeeklyBonusPoints, PointManipulation, LeaguePointAwards, FanSurveyPoints} from '../enums/enums';
@@ -898,24 +899,37 @@ export const increaseLeagueSize = async (leagueId: number, newMaxPlayers: number
     });
 };
 
-// Doc: Queries the database for all rosters belonging to a specific league.
-// Doc: Args: leagueName, franchise, season - the league's key (#116); the same name may exist in other seasons
-// Doc: Returns: Promise<Roster[]> - Array of roster records for the specified league
-// Doc: Falls back to RosterHistory when a league has no live rosters — the case once a season has
-// Doc: been archived (see league.service.ts's archiveLeagueSeason()) and its rosters moved out of the
-// Doc: live Roster table. RosterHistory rows carry the same field shape as Roster (see schema.prisma),
-// Doc: so this is transparent to callers.
-export const getAllRostersByLeague = async (leagueName: string, franchise: string, season: number) => {
-    logger.debug('LeagueOps.Service.ts: getAllRostersByLeague() - fetching rosters for league', {leagueName, franchise, season});
-    const liveRosters = await prisma.roster.findMany({
-        where: { leagueName, franchise, season },
-    });
-    if (liveRosters.length > 0) return liveRosters;
+// Doc: Adds each roster owner's display name (null when unset or no account), with one user query (#169).
+const withDisplayNames = async <T extends { username: string }>(rosters: T[]): Promise<(T & { displayName: string | null })[]> => {
+    if (rosters.length === 0) return [];
+    const emails = [...new Set(rosters.map(r => r.username))];
+    const users = await prisma.user.findMany({ where: { email: { in: emails } }, select: { email: true, displayName: true } });
+    const byEmail = new Map(users.map(u => [u.email, u.displayName]));
+    return rosters.map(r => ({ ...r, displayName: byEmail.get(r.username) ?? null }));
+};
 
-    logger.debug('LeagueOps.Service.ts: getAllRostersByLeague() - no live rosters, checking RosterHistory', {leagueName});
-    return prisma.rosterHistory.findMany({
-        where: { leagueName, franchise, season },
-    });
+// Doc: Returns all rosters of a league, each with its owner's displayName, to the league's owner, a member
+// Doc: or an admin only (#169).
+// Doc: Args: rawEmail (string) - the caller's email, key (LeagueKey) - the league's key (#116)
+// Doc: Reads RosterHistory when the league is found in LeagueHistory (archived, see league.service.ts's
+// Doc: archiveLeagueSeason()), else the live Roster table. Both carry the same field shape.
+// Doc: Returns: Promise<RosterWithDisplayName[] | null> - null for an unknown league; [] for a league with no rosters
+// Doc: Throws: Error('NOT_A_MEMBER') when the caller is not the owner, a member or an admin
+export const getAllRostersByLeague = async (rawEmail: string, key: LeagueKey): Promise<RosterWithDisplayName[] | null> => {
+    logger.debug('LeagueOps.Service.ts: getAllRostersByLeague() - fetching rosters for league', {...key});
+    const where = { leagueName: key.leagueName, franchise: key.franchise, season: key.season };
+    const select = { owner: true, users: true };
+    const live = await prisma.league.findFirst({ where, select });
+    const archived = live ? null : await prisma.leagueHistory.findFirst({ where, select });
+    const found = live ?? archived;
+    if (!found) return null;
+
+    await assertCanViewLeague(rawEmail, found);
+
+    const rosters: (Roster | RosterHistory)[] = live
+        ? await prisma.roster.findMany({ where })
+        : await prisma.rosterHistory.findMany({ where });
+    return withDisplayNames<Roster | RosterHistory>(rosters);
 };
 
 // Doc: Queries the database for all roster records.
@@ -937,6 +951,14 @@ export const getRostersByFranchiseAndLeague = (franchise: string, season: number
             season: season,
         },
     });
+};
+
+// Doc: Rosters for the cross-league Leaderboard of a franchise and season (#169). Never returns emails:
+// Doc: each row drops username and carries the owner's displayName (null when unset) instead.
+// Doc: Returns: Promise<LeaderboardRoster[]>
+export const getLeaderboardRosters = async (franchise: string, season: number): Promise<LeaderboardRoster[]> => {
+    const rosters = await withDisplayNames(await getRostersByFranchiseAndLeague(franchise, season));
+    return rosters.map(({ username: _username, ...rest }) => rest);
 };
 
 // Doc: Creates or updates a FanSurvey record to open a survey window for an episode.

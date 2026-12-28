@@ -35,7 +35,7 @@ Only `POST /admin/closeSeason` archives a season (#122). In one transaction with
 1. Copies every `League`, `Roster`, `FanSurvey` and `FanSurveyData` row for that franchise+season into `LeagueHistory`, `RosterHistory`, `FanSurveyHistory` and `FanSurveyDataHistory` (#120).
 2. Deletes those rows from the live tables, along with the season's `EpisodeRosterScore` ledger rows and its leagues' `LeagueInvite` rows. `PointAdjustment` rows stay where they are and are found through `LeagueHistory.originalLeagueId` (#173).
 
-Archiving can't be undone, but no data is lost: `GET /leagueOps/getTalliedFanSurveyResults` reads the survey history tables for an archived season. Code that reads past seasons uses the history tables: `getAllRostersByLeague` falls back to `RosterHistory` when a league has no live rosters, and `inactiveUserLeagues` reads `LeagueHistory`.
+Archiving can't be undone, but no data is lost: `GET /leagueOps/getTalliedFanSurveyResults` reads the survey history tables for an archived season. Code that reads past seasons uses the history tables: `getAllRostersByLeague` reads `RosterHistory` for a league found in `LeagueHistory`, and `inactiveUserLeagues` reads `LeagueHistory`.
 
 ## Enums
 
