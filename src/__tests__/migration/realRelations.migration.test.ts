@@ -220,6 +220,8 @@ describeIfDb('20261229120000_real_relations on a real database (#117)', () => {
             league: typeof import('../../services/league.service');
             ops: typeof import('../../services/leagueOps.service');
             admin: typeof import('../../services/admin.service');
+            adjust: typeof import('../../services/pointAdjustment.service');
+            invite: typeof import('../../services/invite.service');
             prisma: PrismaClient;
         };
 
@@ -230,6 +232,8 @@ describeIfDb('20261229120000_real_relations on a real database (#117)', () => {
                 league: await import('../../services/league.service'),
                 ops: await import('../../services/leagueOps.service'),
                 admin: await import('../../services/admin.service'),
+                adjust: await import('../../services/pointAdjustment.service'),
+                invite: await import('../../services/invite.service'),
                 prisma: (await import('../../db/prisma.client')).default,
             };
         });
@@ -282,6 +286,83 @@ describeIfDb('20261229120000_real_relations on a real database (#117)', () => {
                 expect([key, (again.tables as unknown as Record<string, { count?: number }>)[key].count]).toEqual([key, table.count]);
             }
             expect(await services.league.getLeague('Werk Room', 'USA', 19)).toMatchObject({ users: ['ALICE@X.COM', 'BEN@X.COM'] });
+        });
+
+        // The paths below use raw SQL or write through relations, which the mocked suites can't check.
+        it('league search counts members and leaves out the caller\'s leagues', async () => {
+            const forBen = await services.league.searchAvailableLeagues({ email: 'ben@x.com', page: 1, pageSize: 20 });
+            expect(forBen.total).toBe(1);
+            expect(forBen.leagues).toEqual([expect.objectContaining({
+                leagueName: 'Second', franchise: 'USA', season: 19, playerCount: 1, spotsLeft: 3, ownerDisplayName: 'Cara',
+            })]);
+            const filtered = await services.league.searchAvailableLeagues({ email: 'CARA@X.COM', q: 'werk', franchise: 'USA', season: 19, page: 1, pageSize: 20 });
+            expect(filtered.leagues.map(l => [l.leagueName, l.playerCount])).toEqual([['Werk Room', 2]]);
+        });
+
+        it('scoring an episode, then rescoring it, keeps results, ledger and points consistent', async () => {
+            const points = async () => ids(`SELECT "currentPoints" AS v FROM "Roster" ORDER BY "recordId"`);
+            const before = await points();
+            await services.ops.weeklyUpdate('USA', 19, 2, ['Bob'], false, [], ['Bob'], ['Naomi'], ['Shea', 'Kandy'], ['Kandy'], ['Shea'], 'A');
+            expect(await ids(`SELECT status::text AS v FROM "Queen" WHERE name = 'Shea'`)).toEqual(['ELIMINATED']);
+            const ledger = async () => ids(`SELECT s."rosterRecordId" || ':' || s.applied AS v FROM "EpisodeRosterScore" s
+                JOIN "EpisodeResult" e ON e.id = s."episodeResultId" WHERE e.episode = 2 ORDER BY 1`);
+            expect((await ledger()).length).toBe(3);
+
+            const rescored = await services.ops.rescoreEpisode('USA', 19, 2, {
+                maxiWinner: ['Shea'], isSnatchGame: false, miniWinner: [], topQueens: ['Shea'], safeQueens: ['Bob', 'Naomi'],
+                bottomQueens: ['Kandy'], lipSyncWinner: [], eliminated: ['Kandy'], bracketName: 'A',
+            });
+            expect(rescored.length).toBe(3);
+            expect(await ids(`SELECT name || ':' || status::text AS v FROM "Queen" WHERE name IN ('Shea', 'Kandy') ORDER BY name`))
+                .toEqual(['Kandy:ELIMINATED', 'Shea:ACTIVE']);
+            expect(await ids(`SELECT r.role::text || ':' || q.name AS v FROM "EpisodeResultQueen" r JOIN "Queen" q ON q."queenId" = r."queenId"
+                JOIN "EpisodeResult" e ON e.id = r."episodeResultId" WHERE e.episode = 2 AND r.role IN ('MAXI_WINNER', 'ELIMINATED') ORDER BY 1`))
+                .toEqual(['ELIMINATED:Kandy', 'MAXI_WINNER:Shea']);
+            // Each roster's total is its total before episode 2 plus what the ledger says episode 2 applied.
+            const applied = new Map((await ledger()).map(row => (row as string).split(':').map(Number) as [number, number]));
+            const recordIds = await ids(`SELECT "recordId" AS v FROM "Roster" ORDER BY "recordId"`) as number[];
+            expect(await points()).toEqual(recordIds.map((id, i) => (before[i] as number) + (applied.get(id) ?? 0)));
+            expect(await ids(`SELECT "queenIds" AS v FROM "EpisodeRosterScore" s JOIN "EpisodeResult" e ON e.id = s."episodeResultId"
+                WHERE e.episode = 2 AND s."rosterRecordId" = 30`)).toEqual([[101, 100]]);
+        });
+
+        it('a point adjustment applies to the rosters holding the queen, and undo reverses it', async () => {
+            const points = async () => ids(`SELECT "currentPoints" AS v FROM "Roster" WHERE "leagueId" = 1 ORDER BY "recordId"`);
+            const before = await points() as number[];
+            const { adjustment, rosters } = await services.adjust.createPointAdjustment('alice@x.com', 1, 'Bonus', ['Shea'], 5);
+            expect(adjustment).toMatchObject({ leagueId: 1, queens: ['Shea'], points: 5 });
+            expect(rosters.map(r => r.recordId)).toEqual([30]);
+            expect(await points()).toEqual([before[0] + 5, before[1]]);
+            await services.adjust.undoPointAdjustment('ALICE@X.COM', adjustment.id);
+            expect(await points()).toEqual(before);
+        });
+
+        it('joining by invite adds a member and a roster; the owner deleting the league cascades', async () => {
+            await services.invite.joinByInvite('cara@x.com', 'invite-code', 'Team C2', ['Shea', 'Bob', 'Naomi', 'Kandy']);
+            expect((await services.league.getLeague('Werk Room', 'USA', 19))?.users).toEqual(['ALICE@X.COM', 'BEN@X.COM', 'CARA@X.COM']);
+            expect(await ids(`SELECT count(*)::int AS v FROM "RosterQueen" q JOIN "Roster" r ON r."recordId" = q."rosterId" WHERE r."userId" = 3 AND r."leagueId" = 1`))
+                .toEqual([4]);
+            // Cara's pending request for this league (40) is approved by the invite.
+            expect(await ids(`SELECT status::text AS v FROM "LeagueJoinRequest" WHERE id = 40`)).toEqual(['APPROVED']);
+
+            expect(await services.ops.deleteLeagueAsOwner('CARA@X.COM', { leagueName: 'Second', franchise: 'USA', season: 19 }))
+                .toEqual({ deletedRosters: 1, deletedJoinRequests: 0 });
+            expect(await ids(`SELECT count(*)::int AS v FROM "LeagueMember" WHERE "leagueId" = 2`)).toEqual([0]);
+            expect(await ids(`SELECT count(*)::int AS v FROM "Roster" WHERE "leagueId" = 2`)).toEqual([0]);
+        });
+
+        it('ending and closing the season archives its leagues as strings and empties the live tables', async () => {
+            await services.ops.endOfSeasonUpdate('USA', 19, 12, ['Shea'], ['Bob']);
+            const closed = await services.ops.closeSeason('USA', 19);
+            expect(closed).toMatchObject({ finale: 'scored', archivedLeagues: 1, archivedRosters: 3, archivedSurveys: 1, archivedSurveyResponses: 2 });
+            expect(await db.$queryRawUnsafe(`SELECT "leagueName", owner, users, "seasonId" FROM "LeagueHistory" WHERE "originalLeagueId" = 1`))
+                .toEqual([{ leagueName: 'Werk Room', owner: 'ALICE@X.COM', users: ['ALICE@X.COM', 'BEN@X.COM', 'CARA@X.COM'], seasonId: 10 }]);
+            expect(await db.$queryRawUnsafe(`SELECT queens FROM "RosterHistory" WHERE "originalRecordId" = 30`)).toEqual([{ queens: ['Bob', 'Shea'] }]);
+            for (const table of ['League', 'LeagueMember', 'Roster', 'RosterQueen', 'LeagueInvite', 'FanSurveyData', 'FanSurveyVote', 'EpisodeRosterScore']) {
+                expect([table, await ids(`SELECT count(*)::int AS v FROM "${table}"`)]).toEqual([table, [0]]);
+            }
+            // The archived league's adjustments stay, and are still found through LeagueHistory.
+            expect(await ids(`SELECT count(*)::int AS v FROM "PointAdjustment" WHERE "leagueId" = 1`)).toEqual([2]);
         });
     });
 });
