@@ -1,7 +1,7 @@
 // Doc: Route definitions for user management endpoints. Auth and create routes are public; other routes require JWT authentication.
 // Doc: Base path: /users (or similar, depending on app.ts configuration)
 import { Router } from "express";
-import { protect, protectAdmin, requireAdmin } from "../util/credentials/TokenManager";
+import { protect, requireAdmin, requireOwnerOrAdminKey } from "../util/credentials/TokenManager";
 import * as userController from "../controllers/user.controller";
 
 const router = Router();
@@ -23,7 +23,8 @@ router.get('/getUserRecord', protect, userController.getUserRecord);
 router.get('/getAllEmails', protect, requireAdmin, userController.getAllEmails);
 // Doc: PATCH /users/displayName - Updates the authenticated user's display name (body: {displayName: string}) - Protected route
 router.patch('/displayName', protect, userController.updateDisplayName);
-// Doc: POST /users/setAdmin - Sets a user's isAdmin flag (body: {email: string, isAdmin: boolean}) - Admin Key protected route
-router.post('/setAdmin', protectAdmin, userController.setAdmin);
+// Doc: POST /users/setAdmin - Grants or revokes admin (body: {email: string, isAdmin: boolean}) - the admin key, the admin
+// Doc: session cookie, or an ADMIN_EMAIL owner's JWT (#112). Granted admins get 403. Revoking an owner returns 400.
+router.post('/setAdmin', requireOwnerOrAdminKey, userController.setAdmin);
 
 export default router;

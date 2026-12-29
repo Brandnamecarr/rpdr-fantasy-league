@@ -1,6 +1,7 @@
 import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
 import { normalizeEmail } from '../util/email/normalizeEmail';
+import { isAdminRecord } from '../util/credentials/TokenManager';
 import {League, User, Roster} from '@prisma/client';
 
 // Doc: Queries the database for all user records.
@@ -114,7 +115,8 @@ export const getUserRecord = async (email: string) => {
     // Doc: Strip the password hash; this record is returned to the client by GET /users/getUserRecord.
     const { password: _password, ...safeUserRecord } = userRecord;
     let collectedData = {
-        userRecord: safeUserRecord,
+        // Doc: isAdmin is the effective role (#112): an ADMIN_EMAIL owner or a granted admin.
+        userRecord: { ...safeUserRecord, isAdmin: isAdminRecord(userRecord) },
         leagues: uniqueLeagues,
         rosters: userRosters
     };
@@ -142,6 +144,7 @@ export const setAdmin = async (email: string, isAdmin: boolean) => {
     return prisma.user.update({
         where: { email: normalizedEmail },
         data: { isAdmin },
+        select: { email: true, isAdmin: true },
     });
 };
 

@@ -3,7 +3,7 @@ import * as notifService from '../services/notification.service';
 import logger from "../util/logger/LoggerImpl";
 import { AuthRequest } from "../types/api-types";
 import { GetNotifsForEmailBody, MakeNewNotificationBody, UpdateNotifStatusBody } from "../types/api-types";
-import { isAdminEmail } from "../util/credentials/TokenManager";
+import { isAdminUser } from "../util/credentials/TokenManager";
 
 // Doc: Retrieves all notifications for a specific user.
 // Doc: Args: req (AuthRequest<GetNotifsForEmailBody>) - Express request object with body containing {email: string}, res (Response) - Express response object
@@ -48,8 +48,16 @@ export const getAllActiveNotifs = async (req: AuthRequest<GetNotifsForEmailBody>
 // Doc: Args: req (AuthRequest<MakeNewNotificationBody>) - Express request object with body containing {source: string, destination: string, content: string}, res (Response) - Express response object
 // Doc: Route: Likely POST /notifications
 export const makeNewNotification = async (req: AuthRequest<MakeNewNotificationBody>, res: Response) => {
-    if (!isAdminEmail(req.user?.email)) {
-        logger.error('Notification.Controller.ts: makeNewNotification() - non-admin attempted to create a notification', {requesterEmail: req.user?.email});
+    const requesterEmail = req.user?.email;
+    let isAdmin: boolean;
+    try {
+        isAdmin = !!requesterEmail && await isAdminUser(requesterEmail);
+    } catch (error) {
+        logger.error('Notification.Controller.ts: makeNewNotification() - failed to look up admin role', {requesterEmail, error});
+        return res.status(500).json({Error: 'Unable to verify admin access'});
+    }
+    if (!isAdmin) {
+        logger.error('Notification.Controller.ts: makeNewNotification() - non-admin attempted to create a notification', {requesterEmail});
         return res.status(403).json({Error: 'Admin access required'});
     }
     const {source, destination, content, type, joinRequestId} = req.body;
@@ -81,7 +89,8 @@ export const updateNotifStatus = async (req: AuthRequest<UpdateNotifStatusBody>,
         if (!notif) {
             return res.status(404).json({Error: 'Notification not found', notifId: `${notifId}`});
         }
-        if (notif.destination !== requesterEmail && !isAdminEmail(requesterEmail)) {
+        // Doc: The admin lookup (#112) only runs when the caller isn't the recipient.
+        if (notif.destination !== requesterEmail && !(requesterEmail && await isAdminUser(requesterEmail))) {
             logger.error('Notification.Controller.ts: updateNotifStatus() - requester does not own this notification', {notifId, requesterEmail});
             return res.status(403).json({Error: 'Forbidden'});
         }

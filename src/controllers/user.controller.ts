@@ -140,6 +140,8 @@ export const authenticateUser = async (req: Request, res: Response) => {
             status: "Login Successful",
             email: email,
             displayName: userRecord.displayName,
+            // Doc: #112: decides whether clients show admin UI. The server still enforces every admin route.
+            isAdmin: tokenManager.isAdminRecord(userRecord),
             ...issueSession(req, res, token),
         });
     } catch(error) {
@@ -171,26 +173,34 @@ export const updateDisplayName = async (req: AuthRequest<UpdateDisplayNameBody>,
     }
 };
 
-// Doc: Sets (or clears) a user's isAdmin flag. Admin-key protected (see user.routes.ts) — this is
-// Doc: a privileged action, not something a regular JWT-authenticated user can call on themselves.
+// Doc: Grants or revokes admin (#112). Route auth is requireOwnerOrAdminKey: the admin key or an ADMIN_EMAIL
+// Doc: owner. ADMIN_EMAIL owners can't be revoked here (400): remove them from the env var instead.
+// Doc: Every change is logged with the actor (res.locals.adminActor), the target and the new value.
 // Doc: Args: req (Request) - body containing {email: string, isAdmin: boolean}, res (Response)
+// Doc: Returns: 200 {email, isAdmin} with the stored flag; 400 bad body or owner revoke; 404 unknown email
 // Doc: Route: POST /users/setAdmin
 export const setAdmin = async (req: Request, res: Response) => {
-    const { email, isAdmin } = req.body;
-    if (!email || typeof isAdmin !== 'boolean') {
-        logger.error('User.Controller.ts: setAdmin() - missing email or isAdmin (boolean)', {email, isAdmin});
+    const { email: rawEmail, isAdmin } = req.body ?? {};
+    if (typeof rawEmail !== 'string' || !rawEmail.trim() || typeof isAdmin !== 'boolean') {
+        logger.error('User.Controller.ts: setAdmin() - missing email or isAdmin (boolean)', {email: rawEmail, isAdmin});
         return res.status(400).json({ Error: 'email and isAdmin (boolean) are required' });
+    }
+    const email = normalizeEmail(rawEmail);
+    const actor = res.locals.adminActor ?? 'unknown';
+    if (!isAdmin && tokenManager.isAdminEmail(email)) {
+        logger.error('User.Controller.ts: setAdmin() - refused to revoke an ADMIN_EMAIL owner', {actor, target: email});
+        return res.status(400).json({ Error: `${email} is an owner (ADMIN_EMAIL). Remove it from ADMIN_EMAIL and redeploy to revoke admin.` });
     }
     try {
         const updated = await userService.setAdmin(email, isAdmin);
-        logger.info('User.Controller.ts: setAdmin() - updated', {email: updated.email, isAdmin: updated.isAdmin});
+        logger.info('User.Controller.ts: setAdmin() - admin role changed', {actor, target: updated.email, isAdmin: updated.isAdmin});
         return res.status(200).json({ email: updated.email, isAdmin: updated.isAdmin });
     } catch (error) {
         if ((error as CaughtError)?.code === 'P2025') {
-            logger.error('User.Controller.ts: setAdmin() - user not found', {email});
+            logger.error('User.Controller.ts: setAdmin() - user not found', {actor, target: email});
             return res.status(404).json({ Error: `User ${email} not found` });
         }
-        logger.error('User.Controller.ts: setAdmin() - unexpected error', {email, error});
+        logger.error('User.Controller.ts: setAdmin() - unexpected error', {actor, target: email, error});
         return res.status(500).json({ Error: `Error updating isAdmin for ${email}` });
     }
 };

@@ -39,16 +39,27 @@ Routes outside any router:
 
 Services signal business-rule failures by **throwing string error codes** (e.g. `'LEAGUE_FULL'`, `'NOT_OWNER'`), and the controller maps each code to a 4xx response. "Not found" usually comes back as `null`.
 
-## Auth (four separate mechanisms)
+## Auth
+
+There are two ways to authenticate (the user JWT and the admin key) and **one admin role**.
 
 | Mechanism | How | Used on |
 |---|---|---|
-| `protect` | The user JWT, from `Authorization: Bearer <JWT>` (iOS, scripts) or the `rpdr_session` httpOnly cookie (web). The JWT is signed with `JWT_SECRET`, expires after **1h**, and carries `{id, email}`. The decoded payload goes on `req.user` (`AuthRequest`). With `X-RPDR-As-Admin` and a valid admin session cookie, `req.user` is the first `ADMIN_EMAIL` account instead. | Most routers, via `router.use(protect)` |
-| `protectAdmin` | `Authorization: Bearer <ADMIN_API_KEY>` (a static key that never expires), or the `rpdr_admin_session` httpOnly cookie from `POST /admin/session` (30 minutes). | `/admin/*`, `/users/setAdmin` |
-| `isAdminEmail()` | Checks the email against the `ADMIN_EMAIL` comma-separated allowlist, case-insensitively. | Admin-only checks inside notification handlers. `GET /admin/getJwt` mints a JWT for the first allowlisted user. |
-| `User.isAdmin` | A database flag set through `POST /users/setAdmin`. | `requireAdmin` (below). |
+| `protect` | The user JWT, from `Authorization: Bearer <JWT>` (iOS, scripts) or the `rpdr_session` httpOnly cookie (web). The JWT is signed with `JWT_SECRET`, expires after **1h**, and carries `{id, email}`. The decoded payload goes on `req.user` (`AuthRequest`). With `X-RPDR-As-Admin` and a valid admin session cookie, `req.user` is `findAdminAccount()` instead (below). | Most routers, via `router.use(protect)` |
+| `protectAdmin` | `Authorization: Bearer <ADMIN_API_KEY>` (a static key that never expires), or the `rpdr_admin_session` httpOnly cookie from `POST /admin/session` (30 minutes). | `/admin/*` |
 
-**`requireAdmin`** (in `TokenManager.ts`) combines the last two: mount it after `protect`, and it lets the caller through if their JWT email is allowlisted (`isAdminEmail`) **or** their `User.isAdmin` flag is set. Otherwise it returns 403. Use it for any JWT route that changes shared data (scoring, surveys, queens, seasons) or lists users. The admin panel's `/admin/getJwt` token passes it.
+### The admin role (#112)
+
+A user is an admin if **either** holds:
+
+- **Owner:** their email is in `ADMIN_EMAIL`, one address or a comma-separated list (`boss@x.com` or `boss@x.com, deputy@x.com`), compared case-insensitively. Set in the environment only. Owners can't be revoked through the API, and a compromised admin account can't lock them out. Removing one takes an env change and a redeploy.
+- **Granted admin:** their `User.isAdmin` flag is true. Owners (or the admin key) set it at runtime through `POST /users/setAdmin`.
+
+Every admin check goes through `isAdminUser(email)` in `TokenManager.ts` (or `isAdminRecord(user)` when the `User` row is already loaded): `requireAdmin`, the notification handlers, league privacy (`assertCanViewLeague`), and the `isAdmin` field that `POST /users/auth` and `GET /users/getUserRecord` return. It reads the database on every call and the role isn't in the JWT, so a revoked admin gets 403 on their next request. Clients use the returned `isAdmin` only to decide whether to show admin UI; the server enforces every admin route.
+
+- **`requireAdmin`:** mount it after `protect` on any JWT route that changes shared data (scoring, surveys, queens, seasons) or lists users. Admins pass; others get 403.
+- **`requireOwnerOrAdminKey`:** only on `POST /users/setAdmin`. Passes the admin key, the admin session cookie, or an owner's JWT. Granted admins get 403, so admin can't be passed along a chain. Revoking an owner returns 400. Each change is logged with the actor (`admin-key`, `admin-session` or the owner's email), the target and the new value.
+- **`findAdminAccount()`:** the account the admin key acts as: the first owner with an account, or else the first granted admin. `GET /admin/getJwt` mints a JWT for it, and the admin panel's `X-RPDR-As-Admin` calls run as it.
 
 The JWT comes from `POST /users/auth` (log in) or `POST /users/create` (sign up). There is **no refresh token**: after an hour the user has to log in again.
 
