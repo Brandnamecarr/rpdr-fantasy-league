@@ -38,14 +38,14 @@ describe('notifications are scoped to the caller, admins included', () => {
         const res = mockRes();
         await getUserNotifs(asAdmin(), res);
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.notification.findMany).toHaveBeenCalledWith({ where: { destination: ADMIN } });
+        expect(db.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { recipient: { email: ADMIN } } }));
     });
 
     it('POST /notifications/getAllActive returns only the admin\'s own unresolved notifications', async () => {
         const res = mockRes();
         await getAllActiveNotifs(asAdmin(), res);
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.notification.findMany).toHaveBeenCalledWith({ where: { destination: ADMIN, resolved: false } });
+        expect(db.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { recipient: { email: ADMIN }, resolved: false } }));
     });
 });
 

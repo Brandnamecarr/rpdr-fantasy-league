@@ -329,14 +329,17 @@ function extensionFromUrl(url: string): string {
     return match ? match[1].toLowerCase() : 'jpg';
 }
 
-// Doc: Looks up a bracket's queen-name roster (Bracket.queens), throwing if the bracket doesn't exist
+// Doc: Looks up a bracket's queen names (the queens whose bracketId is the bracket's, #117), throwing if the bracket doesn't exist
 // Doc: for this franchise/season. Shared by both steps so a selected bracket scopes the whole run.
 async function resolveBracketQueenNames(franchise: string, season: number, bracketName: BracketName): Promise<Set<string>> {
-    const bracket = await prisma.bracket.findFirst({ where: { franchise, season, bracketName } });
+    const bracket = await prisma.bracket.findFirst({
+        where: { bracketName, seasonRecord: { franchise, season } },
+        select: { queens: { select: { name: true } } },
+    });
     if (!bracket) {
         throw new Error(`No bracket '${bracketName}' found for ${franchise} season ${season}`);
     }
-    return new Set(bracket.queens);
+    return new Set(bracket.queens.map(q => q.name));
 }
 
 // Doc: Step 1 — scrapes this episode's runway-theme look photo for every queen tabbed on the

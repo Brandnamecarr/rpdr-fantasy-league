@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { seasonWhere } from '../util/relations/resolve';
 import * as bcrypt from 'bcrypt';
 import prisma from '../db/prisma.client';
 import logger from '../util/logger/LoggerImpl';
@@ -150,6 +151,9 @@ export const adminWeeklyUpdate = async (req: Request, res: Response) => {
         if (error instanceof leagueOpsService.AlreadyAppliedError) {
             return res.status(409).json({ Error: error.message });
         }
+        if (error instanceof Error && error.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: 'Every queen must be from this franchise and season' });
+        }
         logger.error('Admin.Controller.ts: adminWeeklyUpdate() - failed', { error });
         return res.status(500).json({ Error: 'Error processing weekly update' });
     }
@@ -187,6 +191,9 @@ export const rescoreEpisode = async (req: Request, res: Response) => {
         if (error instanceof leagueOpsService.RescoreUnavailableError) {
             return res.status(409).json({ Error: error.message });
         }
+        if (error instanceof Error && error.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: 'Every queen must be from this franchise and season' });
+        }
         logger.error('Admin.Controller.ts: rescoreEpisode() - failed', { error });
         return res.status(500).json({ Error: 'Error rescoring episode' });
     }
@@ -217,11 +224,11 @@ export const getAdminBrackets = async (req: Request, res: Response) => {
     }
     try {
         const brackets = await prisma.bracket.findMany({
-            where: { franchise: String(franchise), season: Number(season) },
-            select: { bracketName: true, queens: true },
+            where: seasonWhere(String(franchise), Number(season)),
+            select: { bracketName: true, queens: { select: { name: true }, orderBy: { queenId: 'asc' } } },
             orderBy: { bracketName: 'asc' },
         });
-        return res.status(200).json(brackets);
+        return res.status(200).json(brackets.map(b => ({ bracketName: b.bracketName, queens: b.queens.map(q => q.name) })));
     } catch (error) {
         logger.error('Admin.Controller.ts: getAdminBrackets() - failed', { error });
         return res.status(500).json({ Error: 'Failed to fetch brackets' });
@@ -238,7 +245,7 @@ export const getAdminQueens = async (req: Request, res: Response) => {
     }
     try {
         const queens = await prisma.queen.findMany({
-            where: { franchise: String(franchise), season: Number(season) },
+            where: seasonWhere(String(franchise), Number(season)),
             select: { name: true, status: true },
             orderBy: { name: 'asc' },
         });

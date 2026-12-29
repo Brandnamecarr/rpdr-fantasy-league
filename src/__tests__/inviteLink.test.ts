@@ -2,6 +2,7 @@ import { Response } from 'express';
 import prisma from '../db/prisma.client';
 import * as inviteController from '../controllers/invite.controller';
 import { resolveJoinRequestNotifications } from '../services/notification.service';
+import { FlatLeague, leagueRow, rosterRow, queenFindMany, userId, pickedNames, SEASON_ID } from './helpers/relationRows';
 
 // Doc: #172: owners share a resettable invite link that joins without approval.
 
@@ -10,7 +11,8 @@ jest.mock('../db/prisma.client', () => ({
     default: {
         $transaction: jest.fn(),
         $queryRaw: jest.fn(),
-        league: { findUnique: jest.fn(), update: jest.fn() },
+        league: { findUnique: jest.fn() },
+        leagueMember: { create: jest.fn() },
         leagueInvite: { findUnique: jest.fn(), upsert: jest.fn() },
         leagueJoinRequest: { findMany: jest.fn(), updateMany: jest.fn() },
         roster: { create: jest.fn() },
@@ -30,11 +32,12 @@ const db = prisma as unknown as Record<string, Record<string, M>> & { $transacti
 
 const OWNER = 'OWNER@X.COM';
 const FRIEND = 'FRIEND@X.COM';
-const league = {
+const flatLeague: FlatLeague = {
     id: 4, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: OWNER, users: [OWNER], maxPlayers: 3,
     createdAt: new Date(), maxQueensPerTeam: 2, queenSelectionMode: 'OPEN',
 };
-const season = { franchise: 'USA', season: 19, activityStatus: 'ACTIVE', endedAt: null, isUsingBrackets: false };
+const league = leagueRow(flatLeague);
+const season = { seasonId: SEASON_ID, franchise: 'USA', season: 19, activityStatus: 'ACTIVE', endedAt: null, isUsingBrackets: false };
 const PICK = { code: 'good', teamName: ' Team F ', queens: ['Shea', 'Bob'] };
 
 const call = async (handler: (req: never, res: Response) => unknown, email: string, body: unknown, query: unknown = {}) => {
@@ -54,9 +57,9 @@ beforeEach(() => {
     db.leagueJoinRequest.findMany.mockResolvedValue([]);
     db.activeSeasons.findUnique.mockResolvedValue(season);
     db.activeSeasons.findFirst.mockResolvedValue(season);
-    db.queen.findMany.mockResolvedValue([{ name: 'Shea' }, { name: 'Bob' }]);
-    db.roster.create.mockImplementation(async ({ data }) => ({ recordId: 9, ...data }));
-    db.user.findUnique.mockResolvedValue({ displayName: 'Mama Ru' });
+    db.queen.findMany.mockImplementation(queenFindMany);
+    db.roster.create.mockResolvedValue(rosterRow({ recordId: 9, leagueId: 4, leagueName: 'Werk Room', username: FRIEND, teamName: 'Team F', franchise: 'USA', season: 19, queens: ['Shea', 'Bob'], currentPoints: 0, pointUpdates: [] }));
+    db.user.findUnique.mockImplementation(async ({ where }) => ({ id: userId(where.email), displayName: 'Mama Ru' }));
 });
 
 describe('managing the link', () => {
@@ -107,7 +110,7 @@ describe('who can use an invite (lookup and join agree)', () => {
     it('refuses an unknown or replaced code', async () => expectRefused(await both(FRIEND, 'old'), 404, /no longer valid/));
     it('refuses an existing member', async () => expectRefused(await both(OWNER), 409, /already in this league/));
     it('refuses a full league', async () => {
-        db.league.findUnique.mockResolvedValue({ ...league, maxPlayers: 1 });
+        db.league.findUnique.mockResolvedValue(leagueRow({ ...flatLeague, maxPlayers: 1 }));
         expectRefused(await both(FRIEND), 409, /full/);
     });
     it.each([['INACTIVE', { activityStatus: 'INACTIVE' }], ['ended', { endedAt: new Date() }]])('refuses when the season is %s', async (_n, o) => {
@@ -120,8 +123,9 @@ describe('POST /league/joinByInvite', () => {
     it('adds the caller at once, with their team and queens', async () => {
         const { status } = await call(inviteController.joinByInvite, FRIEND, PICK);
         expect(status).toBe(201);
-        expect(db.league.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { users: { push: FRIEND } } });
-        expect(db.roster.create).toHaveBeenCalledWith({ data: expect.objectContaining({ username: FRIEND, teamName: 'Team F', queens: ['Shea', 'Bob'] }) });
+        expect(db.leagueMember.create).toHaveBeenCalledWith({ data: { leagueId: 4, userId: userId(FRIEND) } });
+        expect(db.roster.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ userId: userId(FRIEND), teamName: 'Team F' }) }));
+        expect(pickedNames(db.roster.create.mock.calls[0][0].data)).toEqual(['Shea', 'Bob']);
     });
 
     it('approves their pending request and closes the owner notification', async () => {
@@ -139,13 +143,13 @@ describe('POST /league/joinByInvite', () => {
     });
 
     it('needs only a team name in a Manual league', async () => {
-        db.league.findUnique.mockResolvedValue({ ...league, queenSelectionMode: 'MANUAL' });
+        db.league.findUnique.mockResolvedValue(leagueRow({ ...flatLeague, queenSelectionMode: 'MANUAL' }));
         expect((await call(inviteController.joinByInvite, FRIEND, { code: 'good', teamName: 'F' })).status).toBe(201);
-        expect(db.roster.create).toHaveBeenCalledWith({ data: expect.objectContaining({ queens: [] }) });
+        expect(pickedNames(db.roster.create.mock.calls[0][0].data)).toEqual([]);
     });
 
     it('re-checks the member list after locking the league', async () => {
-        db.league.findUnique.mockResolvedValueOnce(league).mockResolvedValueOnce({ ...league, users: [OWNER, 'A', 'B'] });
+        db.league.findUnique.mockResolvedValueOnce(league).mockResolvedValueOnce(leagueRow({ ...flatLeague, users: [OWNER, 'A', 'B'] }));
         expect((await call(inviteController.joinByInvite, FRIEND, PICK)).status).toBe(409);
         expect(db.roster.create).not.toHaveBeenCalled();
     });

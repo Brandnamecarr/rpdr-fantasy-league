@@ -2,7 +2,8 @@
 // Doc: Extends base Express Request types with specific body structures for different endpoints.
 // Doc: Internal (non-HTTP) types live in ./domain-types instead.
 import {Request} from 'express';
-import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode, EpisodeRosterScore, FanSurveyHistory, FanSurveyDataHistory, WorkflowExecution, JobLease, LeagueInvite, PointAdjustment, PointAdjustmentScore } from "@prisma/client";
+import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode, EpisodeRosterScore, FanSurveyHistory, FanSurveyDataHistory, WorkflowExecution, JobLease, LeagueInvite, PointAdjustment, PointAdjustmentScore, LeagueMember, RosterQueen, JoinRequestQueen, PointAdjustmentQueen, FanSurveyVote, SeasonFinaleVote, EpisodeResultQueen } from "@prisma/client";
+import { Roster as RosterView } from "../util/relations/views";
 import { UserTokenPayload, LogEntry } from './domain-types';
 
 export interface LoginRequest extends Request {
@@ -148,11 +149,12 @@ export interface GetRostersByLeagueBody {
 
 // Doc: Response row of POST /leagueOps/getAllLeagueRosters: a live or archived roster plus its owner's
 // Doc: display name (null when unset or no account) (#169).
-export type RosterWithDisplayName = (Roster | RosterHistory) & { displayName: string | null };
+// Doc: A live roster (the API view, #117) or an archived one (RosterHistory with franchise and season), plus displayName.
+export type RosterWithDisplayName = (RosterView | (Omit<RosterHistory, 'seasonId'> & { seasonId: number; franchise: string; season: number })) & { displayName: string | null };
 
 // Doc: Response row of GET /leagueOps/getRostersByFranchiseAndSeason (the Leaderboard): no email,
 // Doc: the owner's display name instead (#169).
-export type LeaderboardRoster = Omit<Roster, 'username'> & { displayName: string | null };
+export type LeaderboardRoster = Omit<RosterView, 'username'> & { displayName: string | null };
 
 // Doc: Response of GET /league/isLeagueNameTaken (#169).
 export interface LeagueNameTakenResponse {
@@ -271,15 +273,19 @@ export interface DumpTable<T> {
 // Doc: Every table in a database dump, one key per Prisma model. This one interface defines both the
 // Doc: dump (buildDatabaseDump, GET /admin/dump, the S3 dump.json) and the restore body
 // Doc: (RestoreDatabaseBody). admin.service.ts's DUMP_TABLES must have an entry for every key and
-// Doc: every Prisma model, or the build fails. Keep existing key names: old S3 backups use them.
+// Doc: every Prisma model, or the build fails. Dumps taken before #117 can't be restored (the tables changed shape).
 export interface DatabaseDumpTables {
     users: DumpTable<Omit<User, 'password'>>;
     memberships: DumpTable<Membership>;
     leagues: DumpTable<League>;
+    leagueMembers: DumpTable<LeagueMember>;
     rosters: DumpTable<Roster>;
+    rosterQueens: DumpTable<RosterQueen>;
     leagueJoinRequests: DumpTable<LeagueJoinRequest>;
+    joinRequestQueens: DumpTable<JoinRequestQueen>;
     leagueInvites: DumpTable<LeagueInvite>;
     pointAdjustments: DumpTable<PointAdjustment>;
+    pointAdjustmentQueens: DumpTable<PointAdjustmentQueen>;
     pointAdjustmentScores: DumpTable<PointAdjustmentScore>;
     leagueHistory: DumpTable<LeagueHistory>;
     rosterHistory: DumpTable<RosterHistory>;
@@ -289,8 +295,11 @@ export interface DatabaseDumpTables {
     brackets: DumpTable<Bracket>;
     fanSurveys: DumpTable<FanSurvey>;
     fanSurveyData: DumpTable<FanSurveyData>;
+    fanSurveyVotes: DumpTable<FanSurveyVote>;
     seasonFinaleResponses: DumpTable<SeasonFinaleResponse>;
+    seasonFinaleVotes: DumpTable<SeasonFinaleVote>;
     episodeResults: DumpTable<EpisodeResult>;
+    episodeResultQueens: DumpTable<EpisodeResultQueen>;
     episodeRosterScores: DumpTable<EpisodeRosterScore>;
     fanSurveyHistory: DumpTable<FanSurveyHistory>;
     fanSurveyDataHistory: DumpTable<FanSurveyDataHistory>;

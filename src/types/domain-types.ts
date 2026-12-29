@@ -1,7 +1,8 @@
 // Doc: Common TypeScript types used internally throughout the application (auth payloads, logging,
 // Doc: workflows, AWS/email utilities, error inspection).
 // Doc: HTTP request/response types (Express request extensions, request bodies, response shapes) live in ./api-types instead.
-import { BracketName, Roster } from "@prisma/client";
+import { BracketName } from "@prisma/client";
+import { Roster } from "../util/relations/views";
 
 // Doc: Payload structure for JWT tokens containing user identification
 // Doc: Properties: id (number) - user ID, email (string) - user email address

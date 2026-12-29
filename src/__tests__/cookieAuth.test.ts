@@ -83,7 +83,7 @@ describe('user session cookie', () => {
 
         expect(without.status).toBe(403);
         expect(withHeader.status).toBe(200);
-        expect(db.league.findMany.mock.calls[0][0].where.users.has).toBe('QUEEN@X.COM');
+        expect(db.league.findMany.mock.calls[0][0].where.members.some.user.email).toBe('QUEEN@X.COM');
     });
 
     it('a Bearer token still works', async () => {
@@ -138,7 +138,7 @@ describe('admin session cookie', () => {
         });
 
         expect(res.status).toBe(200);
-        expect(db.league.findMany.mock.calls[0][0].where.users.has).toBe('BOSS@X.COM');
+        expect(db.league.findMany.mock.calls[0][0].where.members.some.user.email).toBe('BOSS@X.COM');
         expect(noSession.status).toBe(401);
     });
 });

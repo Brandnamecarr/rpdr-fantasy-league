@@ -32,12 +32,12 @@ function parseSendNotificationInput(input?: WorkflowInput): SendNotificationInpu
 // Doc: Resolves the requested recipient emails against real user accounts, dropping any that don't
 // Doc: exist. Shared by both steps so each one stays independent/idempotent rather than passing state
 // Doc: between them.
-async function resolveRecipients(notifInput: SendNotificationInput): Promise<string[]> {
+async function resolveRecipients(notifInput: SendNotificationInput): Promise<number[]> {
     const matches = await prisma.user.findMany({
         where: { email: { in: normalizeEmails(notifInput.recipients) } },
-        select: { email: true },
+        select: { id: true },
     });
-    return matches.map(u => u.email);
+    return matches.map(u => u.id);
 }
 
 // Doc: Step 1 — resolves and reports how many of the requested recipients are real users, without sending anything.
@@ -67,9 +67,9 @@ async function sendNotificationsStep(input?: WorkflowInput): Promise<string> {
 
     try {
         const result = await prisma.notification.createMany({
-            data: recipients.map(destination => ({
+            data: recipients.map(recipientId => ({
                 source: normalizeNotificationSource(notifInput.source),
-                destination,
+                recipientId,
                 content: notifInput.content,
             })),
         });

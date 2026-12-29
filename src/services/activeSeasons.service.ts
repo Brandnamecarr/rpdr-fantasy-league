@@ -2,6 +2,8 @@ import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
 
 import { ActivityStatus, BracketName } from "@prisma/client";
+import { Bracket, bracketInclude, toBracket } from '../util/relations/views';
+import { seasonWhere, seasonIdFor, queenIdsFor } from '../util/relations/resolve';
 
 // Doc: Queries the database for all active seasons (activityStatus = 'ACTIVE').
 // Doc: Args: None
@@ -56,19 +58,33 @@ export const addSeason = (franchise: string, season: number, isUsingBrackets?: b
     });
 };
 
-export const addBracket = (franchise: string, season: number, bracketName: BracketName, queens: string[]) => {
+// Doc: Creates a bracket and puts the named queens in it (Queen.bracketId, #117). A queen is in at most one bracket.
+// Doc: Throws: 'SEASON_NOT_FOUND', 'UNKNOWN_QUEEN' (not a queen of the season), 'QUEEN_IN_OTHER_BRACKET', or P2002 for a
+// Doc: bracket name the season already has. Nothing is written when it throws.
+export const addBracket = async (franchise: string, season: number, bracketName: BracketName, queens: string[]): Promise<Bracket> => {
     logger.info('ActiveSeasons.Service.ts: addBracket() - creating bracket record', {franchise, season, bracketName, queensCount: queens.length});
-    return prisma.bracket.create({
-        data: { franchise, season, bracketName, queens },
+    return prisma.$transaction(async (tx) => {
+        const seasonId = await seasonIdFor(tx, franchise, season);
+        const queenIds = await queenIdsFor(tx, seasonId, queens);
+        const bracket = await tx.bracket.create({ data: { seasonId, bracketName } });
+        // Doc: Only queens in no bracket move, so a queen already in another bracket leaves the count short.
+        const { count } = await tx.queen.updateMany({
+            where: { queenId: { in: queenIds }, bracketId: null },
+            data: { bracketId: bracket.bracketId },
+        });
+        if (count !== new Set(queenIds).size) throw new Error('QUEEN_IN_OTHER_BRACKET');
+        return toBracket(await tx.bracket.findUniqueOrThrow({ where: { bracketId: bracket.bracketId }, include: bracketInclude }));
     });
 };
 
-export const getBrackets = (franchise: string, season: number) => {
+export const getBrackets = async (franchise: string, season: number): Promise<Bracket[]> => {
     logger.debug('ActiveSeasons.Service.ts: getBrackets() - fetching brackets', {franchise, season});
-    return prisma.bracket.findMany({
-        where: { franchise, season },
+    const rows = await prisma.bracket.findMany({
+        where: seasonWhere(franchise, season),
+        include: bracketInclude,
         orderBy: { bracketName: 'asc' },
     });
+    return rows.map(toBracket);
 };
 
 // Doc: Updates the activity status (and optionally dates) of a season in the database. It never sets

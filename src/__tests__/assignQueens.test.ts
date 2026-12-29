@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { League, Roster } from '@prisma/client';
+import { FlatLeague, FlatRoster, leagueRow, rosterRow, rosterUpdateFrom, queenFindMany, queenRows, queenId, SEASON_ID } from './helpers/relationRows';
 import prisma from '../db/prisma.client';
 import { assignQueens } from '../controllers/leagueOps.controller';
 import { weeklyUpdate } from '../services/leagueOps.service';
@@ -13,9 +13,10 @@ jest.mock('../db/prisma.client', () => ({
         league: { findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
         roster: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
         queen: { findMany: jest.fn(), updateMany: jest.fn() },
-        episodeResult: { findUnique: jest.fn(), create: jest.fn() },
+        rosterQueen: { findFirst: jest.fn(), deleteMany: jest.fn() },
+        activeSeasons: { findUnique: jest.fn(), findFirst: jest.fn() },
+        episodeResult: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), create: jest.fn() },
         episodeRosterScore: { create: jest.fn() },
-        activeSeasons: { findFirst: jest.fn() },
         bracket: { findFirst: jest.fn(), findMany: jest.fn() },
     },
 }));
@@ -33,16 +34,18 @@ const db = prisma as unknown as {
     league: Record<'findFirst' | 'findUnique' | 'create' | 'update', M>;
     roster: Record<'create' | 'findMany' | 'findFirst' | 'update', M>;
     queen: Record<'findMany' | 'updateMany', M>;
-    episodeResult: { findUnique: M; create: M };
+    rosterQueen: Record<'findFirst' | 'deleteMany', M>;
+    activeSeasons: { findUnique: M };
+    episodeResult: { findUnique: M; findUniqueOrThrow: M; create: M };
 };
 
 const OWNER = 'OWNER@X.COM';
 const MEMBER = 'MEMBER@X.COM';
-const league: League = {
+const league: FlatLeague = {
     id: 1, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: OWNER, users: [OWNER, MEMBER],
     maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, queenSelectionMode: 'MANUAL',
 };
-const memberRoster: Roster = {
+const memberRoster: FlatRoster = {
     recordId: 2, leagueName: 'Werk Room', username: MEMBER, teamName: 'Team B', franchise: 'USA', season: 19,
     queens: ['Bob'], currentPoints: 120, pointUpdates: [60, 60],
 };
@@ -70,15 +73,17 @@ beforeEach(() => {
     order = [];
     db.$transaction.mockImplementation(async (arg: unknown) =>
         Array.isArray(arg) ? Promise.all(arg) : (arg as (tx: unknown) => Promise<unknown>)(prisma));
-    db.league.findFirst.mockResolvedValue(league);
-    db.queen.findMany.mockResolvedValue([{ name: 'Shea' }, { name: 'Bob' }]);
+    db.league.findFirst.mockResolvedValue(leagueRow(league));
+    db.queen.findMany.mockImplementation(queenFindMany);
     db.$queryRaw.mockImplementation(async () => { order.push('lock'); return [{ id: 1 }]; });
-    // First call: the member's roster. Second call: the conflict lookup (none by default).
-    db.roster.findFirst.mockImplementation(async () => {
-        order.push('findFirst');
-        return order.filter(o => o === 'findFirst').length === 1 ? memberRoster : null;
+    // The member's roster, then the conflict lookup on RosterQueen (none by default).
+    db.roster.findFirst.mockImplementation(async () => { order.push('findFirst'); return rosterRow(memberRoster); });
+    db.rosterQueen.findFirst.mockImplementation(async () => { order.push('conflict'); return null; });
+    // The update replaces the queens: answer with the queens it creates.
+    db.roster.update.mockImplementation(async ({ data }: { data: { queens: { create: { queenId: number }[] } } }) => {
+        const byId = new Map(['Shea', 'Bob'].map(name => [queenId(name), name]));
+        return rosterRow({ ...memberRoster, queens: data.queens.create.map(q => byId.get(q.queenId)!) });
     });
-    db.roster.update.mockImplementation(async ({ data }: { data: Partial<Roster> }) => ({ ...memberRoster, ...data }));
 });
 
 describe('PUT /leagueOps/assignQueens', () => {
@@ -91,7 +96,7 @@ describe('PUT /leagueOps/assignQueens', () => {
     });
 
     it('returns 400 for an OPEN league', async () => {
-        db.league.findFirst.mockResolvedValue({ ...league, queenSelectionMode: 'OPEN' });
+        db.league.findFirst.mockResolvedValue(leagueRow({ ...league, queenSelectionMode: 'OPEN' }));
         const res = await call(OWNER, body());
 
         expect(res.status).toHaveBeenCalledWith(400);
@@ -100,20 +105,21 @@ describe('PUT /leagueOps/assignQueens', () => {
     });
 
     it('returns 409 when a queen is on another roster', async () => {
-        db.roster.findFirst.mockResolvedValueOnce(memberRoster).mockResolvedValueOnce({ ...memberRoster, recordId: 3, queens: ['Shea'] });
+        db.rosterQueen.findFirst.mockResolvedValue({ rosterId: 3, queenId: queenId('Shea'), position: 1 });
         const res = await call(OWNER, body({ queens: ['Shea'] }));
 
         expect(res.status).toHaveBeenCalledWith(409);
         expect(db.roster.update).not.toHaveBeenCalled();
-        const conflictWhere = db.roster.findFirst.mock.calls[1][0].where;
-        expect(conflictWhere).toMatchObject({ leagueName: 'Werk Room', franchise: 'USA', season: 19, recordId: { not: 2 }, queens: { hasSome: ['Shea'] } });
+        expect(db.rosterQueen.deleteMany).not.toHaveBeenCalled();
+        const conflictWhere = db.rosterQueen.findFirst.mock.calls[0][0].where;
+        expect(conflictWhere).toEqual({ queenId: { in: [queenId('Shea')] }, roster: { leagueId: 1, recordId: { not: 2 } } });
     });
 
     it('locks the league row before checking for conflicts', async () => {
         const res = await call(OWNER, body());
 
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(order).toEqual(['lock', 'findFirst', 'findFirst']);
+        expect(order).toEqual(['lock', 'findFirst', 'conflict']);
     });
 
     it('returns 404 when the member has no roster', async () => {
@@ -133,7 +139,7 @@ describe('PUT /leagueOps/assignQueens', () => {
     });
 
     it('returns 400 for a queen outside the season', async () => {
-        db.queen.findMany.mockResolvedValue([{ name: 'Bob' }]);
+        db.queen.findMany.mockResolvedValue(queenRows(['Bob']));
         const res = await call(OWNER, body({ queens: ['Shea', 'Bob'] }));
 
         expect(res.status).toHaveBeenCalledWith(400);
@@ -159,7 +165,7 @@ describe('PUT /leagueOps/assignQueens', () => {
         const res = await call('owner@x.com', body({ username: 'member@x.com' }));
 
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.roster.findFirst.mock.calls[0][0].where).toEqual({ leagueName: 'Werk Room', franchise: 'USA', season: 19, username: MEMBER });
+        expect(db.roster.findFirst.mock.calls[0][0].where).toEqual({ leagueId: 1, user: { email: MEMBER } });
     });
 
     it('replaces only the queens and keeps the points', async () => {
@@ -167,7 +173,12 @@ describe('PUT /leagueOps/assignQueens', () => {
 
         expect(res.status).toHaveBeenCalledWith(200);
         expect(db.roster.update).toHaveBeenCalledTimes(1);
-        expect(db.roster.update).toHaveBeenCalledWith({ where: { recordId: 2 }, data: { queens: ['Shea', 'Bob'] } });
+        // The roster's queen rows are replaced, in the order given (#117).
+        expect(db.rosterQueen.deleteMany).toHaveBeenCalledWith({ where: { rosterId: 2 } });
+        expect(db.roster.update).toHaveBeenCalledWith(expect.objectContaining({
+            where: { recordId: 2 },
+            data: { queens: { create: [{ queenId: queenId('Shea'), position: 1 }, { queenId: queenId('Bob'), position: 2 }] } },
+        }));
         expect(res.json.mock.calls[0][0]).toMatchObject({ queens: ['Shea', 'Bob'], currentPoints: 120, pointUpdates: [60, 60] });
     });
 
@@ -176,18 +187,21 @@ describe('PUT /leagueOps/assignQueens', () => {
 
         expect(res.status).toHaveBeenCalledWith(200);
         expect(db.queen.findMany).not.toHaveBeenCalled();
-        expect(db.roster.update).toHaveBeenCalledWith({ where: { recordId: 2 }, data: { queens: [] } });
+        expect(db.rosterQueen.deleteMany).toHaveBeenCalledWith({ where: { rosterId: 2 } });
+        expect(db.roster.update).toHaveBeenCalledWith(expect.objectContaining({ where: { recordId: 2 }, data: { queens: { create: [] } } }));
     });
 });
 
 describe('weekly scoring with an unassigned roster', () => {
     it('weeklyUpdate scores a roster with no queens as 0', async () => {
-        const sentinel = { recordId: 5, updated: true };
-        db.roster.findMany.mockResolvedValue([{
+        const unassigned: FlatRoster = {
             recordId: 5, leagueName: 'Werk Room', username: MEMBER, teamName: 'Team B', franchise: 'USA', season: 19,
             queens: [], currentPoints: 40, pointUpdates: [],
-        }]);
-        db.roster.update.mockReset().mockResolvedValue(sentinel);
+        };
+        db.roster.findMany.mockResolvedValue([rosterRow(unassigned)]);
+        db.roster.update.mockReset().mockImplementation(rosterUpdateFrom([unassigned]));
+        db.activeSeasons.findUnique.mockResolvedValue({ seasonId: SEASON_ID });
+        db.episodeResult.findUniqueOrThrow.mockResolvedValue({ id: 30 });
         db.episodeResult.findUnique.mockResolvedValue(null);
         db.episodeResult.create.mockResolvedValue({});
         db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
@@ -195,10 +209,10 @@ describe('weekly scoring with an unassigned roster', () => {
         const result = await weeklyUpdate('USA', 19, 1, ['Shea'], false, [], [], [], [], [], []);
 
         expect(result).not.toBeNull();
-        expect(result).toEqual([sentinel]);
-        expect(db.roster.update).toHaveBeenCalledWith({
+        expect(result).toEqual([expect.objectContaining({ recordId: 5, queens: [], currentPoints: 40, pointUpdates: [0] })]);
+        expect(db.roster.update).toHaveBeenCalledWith(expect.objectContaining({
             where: { recordId: 5 },
             data: { currentPoints: { set: 40 }, pointUpdates: { push: 0 } },
-        });
+        }));
     });
 });

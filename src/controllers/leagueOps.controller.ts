@@ -16,7 +16,10 @@ import {
 import { CaughtError } from '../types/domain-types';
 import { readLeagueKey, LEAGUE_KEY_REQUIRED, isUniqueViolation } from '../util/league/leagueKey';
 
-import {League, User, Roster} from '@prisma/client';
+import { League } from '../util/relations/views';
+
+// Doc: The 400 for a queen name that isn't a queen of the season (#117: results, votes and picks are foreign keys).
+const UNKNOWN_QUEEN_MESSAGE = "Every queen must be from this franchise and season";
 
 // Doc: Processes weekly episode results and updates point totals for all affected rosters.
 // Doc: Body: {franchise, season, episode, maxiWinner, isSnatchGame, miniWinner, topQueens, safeQueens, bottomQueens, lipSyncWinner, eliminated, bracketName?}
@@ -35,6 +38,9 @@ export const weeklyUpdate = async (req: Request<unknown, unknown, WeeklyUpdateBo
     } catch (error) {
         if (error instanceof leagueOpsService.AlreadyAppliedError) {
             return res.status(409).json({ Error: error.message });
+        }
+        if (error instanceof Error && error.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: UNKNOWN_QUEEN_MESSAGE });
         }
         logger.error('LeagueOps.Controller.ts: error in weeklyUpdate(): ', {error});
         return res.status(500).json({Error: 'Error processing weekly update'});
@@ -114,6 +120,9 @@ export const addUserToLeague = async (req: AuthRequest<AddUserToLeagueBody>, res
     } catch(error) {
         if (isUniqueViolation(error)) {
             return res.status(409).json({ Error: 'You already have a team in this league' });
+        }
+        if (error instanceof Error && error.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: UNKNOWN_QUEEN_MESSAGE });
         }
         logger.error('LeagueOps.Controller.ts: error in addUserToLeague(): ', {error});
         res.status(500).json({Error: 'User unable to add to league'});
@@ -372,6 +381,9 @@ export const submitFanSurvey = async (req: AuthRequest<SubmitFanSurveyBody>, res
         if (err?.message === 'NOT_ELIGIBLE') {
             return res.status(403).json({ Error: 'You are not participating in a league for this franchise and season' });
         }
+        if (err?.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: UNKNOWN_QUEEN_MESSAGE });
+        }
         if (err?.code === 'P2002') {
             logger.error('LeagueOps.Controller.ts: submitFanSurvey() - duplicate submission', { submittedBy, franchise, season, episode });
             return res.status(409).json({ Error: 'You have already submitted a survey for this episode' });
@@ -453,6 +465,9 @@ export const submitSeasonFinale = async (req: AuthRequest<SubmitSeasonFinaleBody
             logger.error('LeagueOps.Controller.ts: submitSeasonFinale() - duplicate submission', { submittedBy, franchise, season });
             return res.status(409).json({ Error: 'You have already submitted a finale survey for this season' });
         }
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'UNKNOWN_QUEEN') return res.status(400).json({ Error: UNKNOWN_QUEEN_MESSAGE });
+        if (code === 'SEASON_NOT_FOUND') return res.status(404).json({ Error: `There is no ${franchise} season ${season}` });
         logger.error('LeagueOps.Controller.ts: submitSeasonFinale() - unexpected error', { error });
         return res.status(500).json({ Error: 'Error submitting season finale survey' });
     }
@@ -541,6 +556,9 @@ export const requestToJoinLeague = async (req: AuthRequest<RequestToJoinLeagueBo
         if (err?.message === 'ALREADY_MEMBER') {
             return res.status(409).json({ Error: 'You are already a member of this league' });
         }
+        if (err?.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: UNKNOWN_QUEEN_MESSAGE });
+        }
         if (err?.message === 'LEAGUE_FULL') {
             return res.status(409).json({ Error: 'This league is full' });
         }
@@ -589,6 +607,9 @@ export const approveJoinRequest = async (req: AuthRequest<JoinRequestIdBody>, re
         // if (err?.message === 'FREE_TIER_LEAGUE_LIMIT') {
         //     return res.status(403).json({ Error: 'FREE_TIER_LEAGUE_LIMIT' });
         // }
+        if (err?.message === 'UNKNOWN_QUEEN') {
+            return res.status(400).json({ Error: UNKNOWN_QUEEN_MESSAGE });
+        }
         if (err?.message === 'LEAGUE_FULL') {
             return res.status(409).json({ Error: 'This league is full' });
         }

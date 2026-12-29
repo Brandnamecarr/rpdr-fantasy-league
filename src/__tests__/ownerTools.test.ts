@@ -3,14 +3,15 @@ import prisma from '../db/prisma.client';
 import * as leagueOpsController from '../controllers/leagueOps.controller';
 import { listWorkflows } from '../controllers/admin.controller';
 import { WORKFLOWS } from '../workflows/workflow.definitions';
+import { leagueRow } from './helpers/relationRows';
 
 jest.mock('../db/prisma.client', () => ({
     __esModule: true,
     default: {
         $transaction: jest.fn(),
         league: { findFirst: jest.fn(), update: jest.fn(), delete: jest.fn() },
-        roster: { deleteMany: jest.fn() },
-        leagueJoinRequest: { deleteMany: jest.fn() },
+        roster: { count: jest.fn() },
+        leagueJoinRequest: { count: jest.fn() },
         leagueInvite: { deleteMany: jest.fn() },
         pointAdjustment: { deleteMany: jest.fn() },
         activeSeasons: { findUnique: jest.fn() },
@@ -26,18 +27,19 @@ type M = jest.Mock;
 const db = prisma as unknown as {
     $transaction: M;
     league: Record<'findFirst' | 'update' | 'delete', M>;
-    roster: { deleteMany: M };
-    leagueJoinRequest: { deleteMany: M };
+    roster: { count: M };
+    leagueJoinRequest: { count: M };
     activeSeasons: { findUnique: M };
 };
 
 const OWNER = 'OWNER@X.COM';
 const MEMBER = 'MEMBER@X.COM';
 const KEY = { leagueName: 'Werk Room', franchise: 'USA', season: 19 };
-const league = {
+const flatLeague = {
     id: 4, ...KEY, owner: OWNER, users: [OWNER, MEMBER], maxPlayers: 5, createdAt: new Date(),
-    maxQueensPerTeam: 3, queenSelectionMode: 'OPEN',
+    maxQueensPerTeam: 3, queenSelectionMode: 'OPEN' as const,
 };
+const league = leagueRow(flatLeague);
 
 const mockRes = () => {
     const res = {} as Response;
@@ -66,7 +68,7 @@ describe('POST /leagueOps/increaseLeagueSize sets any size from the member count
         const res = await call(leagueOpsController.increaseLeagueSize, OWNER, { ...KEY, newMaxPlayers });
 
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.league.update).toHaveBeenCalledWith({ where: { id: 4 }, data: { maxPlayers: newMaxPlayers } });
+        expect(db.league.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 4 }, data: { maxPlayers: newMaxPlayers } }));
     });
 
     it('returns 400 naming the member count when the size is below it, and changes nothing', async () => {
@@ -95,15 +97,13 @@ describe('POST /leagueOps/deleteLeague (#163)', () => {
         db.activeSeasons.findUnique.mockResolvedValue(activityStatus ? { franchise: 'USA', season: 19, activityStatus } : null);
     const expectNothingDeleted = () => {
         expect(db.$transaction).not.toHaveBeenCalled();
-        expect(db.roster.deleteMany).not.toHaveBeenCalled();
-        expect(db.leagueJoinRequest.deleteMany).not.toHaveBeenCalled();
         expect(db.league.delete).not.toHaveBeenCalled();
     };
 
     beforeEach(() => {
         db.$transaction.mockImplementation(async (ops: unknown[]) => Promise.all(ops));
-        db.roster.deleteMany.mockResolvedValue({ count: 2 });
-        db.leagueJoinRequest.deleteMany.mockResolvedValue({ count: 1 });
+        db.roster.count.mockResolvedValue(2);
+        db.leagueJoinRequest.count.mockResolvedValue(1);
         db.league.delete.mockResolvedValue(league);
     });
 
@@ -114,8 +114,9 @@ describe('POST /leagueOps/deleteLeague (#163)', () => {
         expect(res.status).toHaveBeenCalledWith(200);
         expect(res.json).toHaveBeenCalledWith({ deletedRosters: 2, deletedJoinRequests: 1 });
         expect(db.$transaction).toHaveBeenCalledTimes(1);
-        expect(db.roster.deleteMany).toHaveBeenCalledWith({ where: KEY });
-        expect(db.leagueJoinRequest.deleteMany).toHaveBeenCalledWith({ where: KEY });
+        // Rosters, members, join requests and the invite go with the league by cascade (#117).
+        expect(db.roster.count).toHaveBeenCalledWith({ where: { leagueId: 4 } });
+        expect(db.leagueJoinRequest.count).toHaveBeenCalledWith({ where: { leagueId: 4 } });
         expect(db.league.delete).toHaveBeenCalledWith({ where: { id: 4 } });
     });
 

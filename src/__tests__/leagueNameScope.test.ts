@@ -6,17 +6,18 @@ import { deleteLeague as adminDeleteLeague } from '../controllers/admin.controll
 import * as leagueOpsService from '../services/leagueOps.service';
 import * as leagueService from '../services/league.service';
 import { readLeagueKey } from '../util/league/leagueKey';
+import { leagueRow, rosterRow, SEASON_ID } from './helpers/relationRows';
 
 jest.mock('../db/prisma.client', () => ({
     __esModule: true,
     default: {
         $transaction: jest.fn(),
         league: { findFirst: jest.fn(), delete: jest.fn() },
-        roster: { findMany: jest.fn(), deleteMany: jest.fn() },
+        roster: { findMany: jest.fn(), count: jest.fn() },
         rosterHistory: { findMany: jest.fn() },
         leagueHistory: { findFirst: jest.fn() },
         user: { findMany: jest.fn(), findUnique: jest.fn() },
-        leagueJoinRequest: { deleteMany: jest.fn() },
+        leagueJoinRequest: { count: jest.fn() },
         leagueInvite: { deleteMany: jest.fn() },
         pointAdjustment: { deleteMany: jest.fn() },
     },
@@ -31,19 +32,21 @@ type M = jest.Mock;
 const db = prisma as unknown as {
     $transaction: M;
     league: Record<'findFirst' | 'delete', M>;
-    roster: Record<'findMany' | 'deleteMany', M>;
+    roster: Record<'findMany' | 'count', M>;
     rosterHistory: { findMany: M };
     leagueHistory: { findFirst: M };
     user: Record<'findMany' | 'findUnique', M>;
-    leagueJoinRequest: { deleteMany: M };
+    leagueJoinRequest: { count: M };
 };
 
 const OWNER = 'OWNER@X.COM';
 const KEY = { leagueName: 'Werk Room', franchise: 'USA', season: 19 };
-const league = {
+const league = leagueRow({
     id: 4, ...KEY, owner: OWNER, users: [OWNER], maxPlayers: 8, createdAt: new Date(),
     maxQueensPerTeam: 3, queenSelectionMode: 'MANUAL',
-};
+});
+// A league found by its key (#116), through its season (#117).
+const KEY_WHERE = { leagueName: 'Werk Room', seasonRecord: { franchise: 'USA', season: 19 } };
 const uniqueViolation = () => Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
 
 const mockRes = () => {
@@ -89,30 +92,32 @@ describe('routes that find a league by name require franchise and season (#116)'
 
     it("getAllLeagueRosters reads an archived league's RosterHistory by the full key", async () => {
         db.league.findFirst.mockResolvedValue(null);
-        db.leagueHistory.findFirst.mockResolvedValue({ owner: OWNER, users: [OWNER] });
-        db.rosterHistory.findMany.mockResolvedValue([{ recordId: 1, username: OWNER }]);
+        db.leagueHistory.findFirst.mockResolvedValue({ owner: OWNER, users: [OWNER], seasonId: SEASON_ID });
+        db.rosterHistory.findMany.mockResolvedValue([{ recordId: 1, username: OWNER, seasonRecord: { franchise: 'USA', season: 19 } }]);
         db.user.findMany.mockResolvedValue([]);
         const res = mockRes();
 
         await leagueOpsController.getAllRostersByLeague(asReq(KEY), res);
 
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.league.findFirst).toHaveBeenCalledWith({ where: KEY, select: { owner: true, users: true } });
-        expect(db.leagueHistory.findFirst).toHaveBeenCalledWith({ where: KEY, select: { owner: true, users: true } });
-        expect(db.rosterHistory.findMany).toHaveBeenCalledWith({ where: KEY });
+        expect(db.league.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: KEY_WHERE }));
+        expect(db.leagueHistory.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: KEY_WHERE }));
+        expect(db.rosterHistory.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { leagueName: 'Werk Room', seasonId: SEASON_ID } }));
+        // Archived rosters keep their franchise and season in the response.
+        expect((res.json as M).mock.calls[0][0]).toEqual([{ recordId: 1, username: OWNER, franchise: 'USA', season: 19, displayName: null }]);
         expect(db.roster.findMany).not.toHaveBeenCalled();
     });
 
     it('getAllLeagueRosters reads a live league\'s rosters by the full key', async () => {
-        db.league.findFirst.mockResolvedValue({ owner: OWNER, users: [OWNER] });
-        db.roster.findMany.mockResolvedValue([{ recordId: 1, username: OWNER }]);
+        db.league.findFirst.mockResolvedValue(league);
+        db.roster.findMany.mockResolvedValue([rosterRow({ recordId: 1, leagueId: 4, leagueName: 'Werk Room', username: OWNER, teamName: 'T', franchise: 'USA', season: 19, queens: [], currentPoints: 0, pointUpdates: [] })]);
         db.user.findMany.mockResolvedValue([]);
         const res = mockRes();
 
         await leagueOpsController.getAllRostersByLeague(asReq(KEY), res);
 
         expect(res.status).toHaveBeenCalledWith(200);
-        expect(db.roster.findMany).toHaveBeenCalledWith({ where: KEY });
+        expect(db.roster.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { leagueId: 4 } }));
         expect(db.leagueHistory.findFirst).not.toHaveBeenCalled();
         expect(db.rosterHistory.findMany).not.toHaveBeenCalled();
     });
@@ -120,16 +125,16 @@ describe('routes that find a league by name require franchise and season (#116)'
     it('admin deleteLeague deletes only that season\'s league and rosters', async () => {
         db.league.findFirst.mockResolvedValue(league);
         db.$transaction.mockImplementation(async (ops: unknown[]) => Promise.all(ops));
-        db.roster.deleteMany.mockResolvedValue({ count: 2 });
-        db.leagueJoinRequest.deleteMany.mockResolvedValue({ count: 1 });
+        db.roster.count.mockResolvedValue(2);
+        db.leagueJoinRequest.count.mockResolvedValue(1);
         db.league.delete.mockResolvedValue(league);
         const res = mockRes();
 
         await adminDeleteLeague(asReq(KEY), res);
 
-        expect(db.league.findFirst).toHaveBeenCalledWith({ where: KEY });
-        expect(db.roster.deleteMany).toHaveBeenCalledWith({ where: KEY });
-        expect(db.leagueJoinRequest.deleteMany).toHaveBeenCalledWith({ where: KEY });
+        expect(db.league.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: KEY_WHERE }));
+        expect(db.roster.count).toHaveBeenCalledWith({ where: { leagueId: 4 } });
+        expect(db.leagueJoinRequest.count).toHaveBeenCalledWith({ where: { leagueId: 4 } });
         expect(db.league.delete).toHaveBeenCalledWith({ where: { id: 4 } });
         expect(res.status).toHaveBeenCalledWith(200);
     });

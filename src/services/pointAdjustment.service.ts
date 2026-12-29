@@ -1,9 +1,27 @@
-import { League, PointAdjustment, PointAdjustmentScore, Prisma, Roster } from '@prisma/client';
+import { PointAdjustment, PointAdjustmentScore, Prisma } from '@prisma/client';
+import { League, Roster, leagueInclude, toLeague, rosterInclude, toRoster } from '../util/relations/views';
+import { queenIdsFor, queenPicks } from '../util/relations/resolve';
 import prisma from '../db/prisma.client';
 import logger from '../util/logger/LoggerImpl';
 import { normalizeEmail } from '../util/email/normalizeEmail';
 
-export type AdjustmentWithScores = PointAdjustment & { scores: PointAdjustmentScore[] };
+// Doc: An adjustment as the API returns it: queens as names, in the order given (#117).
+export type AdjustmentWithScores = PointAdjustment & { queens: string[]; scores: PointAdjustmentScore[] };
+
+const adjustmentInclude = {
+    scores: true,
+    queens: { select: { queen: { select: { name: true } } }, orderBy: { position: 'asc' } },
+} satisfies Prisma.PointAdjustmentInclude;
+
+const toAdjustment = (row: Prisma.PointAdjustmentGetPayload<{ include: typeof adjustmentInclude }>): AdjustmentWithScores => ({
+    ...row,
+    queens: row.queens.map(q => q.queen.name),
+});
+
+const findLeague = async (id: number): Promise<League | null> => {
+    const row = await prisma.league.findUnique({ where: { id }, include: leagueInclude });
+    return row ? toLeague(row) : null;
+};
 
 // Doc: An adjustment after it was made or undone, with the rosters whose points it changed.
 export interface AdjustmentResult {
@@ -22,41 +40,41 @@ const requireOwner = (rawEmail: string, league: League): void => {
 export const createPointAdjustment = async (
     email: string, leagueId: number, reason: string, queens: string[], points: number
 ): Promise<AdjustmentResult> => {
-    const league = await prisma.league.findUnique({ where: { id: leagueId } });
+    const league = await findLeague(leagueId);
     if (!league) throw new Error('LEAGUE_NOT_FOUND');
     requireOwner(email, league);
-    const { leagueName, franchise, season } = league;
 
-    const cast = await prisma.queen.findMany({ where: { franchise, season, name: { in: queens } }, select: { name: true } });
-    const known = new Set(cast.map(q => q.name));
-    if (queens.some(q => !known.has(q))) throw new Error('UNKNOWN_QUEEN');
+    const queenIds = await queenIdsFor(prisma, league.seasonId, queens);
 
     const result = await prisma.$transaction(async (tx) => {
         // Doc: Lock the league's rosters, in a fixed order, so adjustments and undos run one after another.
         await tx.$queryRaw`
             SELECT "recordId" FROM "Roster"
-            WHERE "franchise" = ${franchise} AND "season" = ${season} AND "leagueName" = ${leagueName}
+            WHERE "leagueId" = ${leagueId}
             ORDER BY "recordId" FOR UPDATE`;
         const affected = await tx.roster.findMany({
-            where: { franchise, season, leagueName, queens: { hasSome: queens } },
+            where: { leagueId, queens: { some: { queenId: { in: queenIds } } } },
+            include: { queens: { select: { queenId: true } } },
             orderBy: { recordId: 'asc' },
         });
 
         const rosters: Roster[] = [];
         const scores: { rosterRecordId: number; applied: number }[] = [];
         for (const roster of affected) {
-            const earned = points * queens.filter(q => roster.queens.includes(q)).length;
+            const has = new Set(roster.queens.map(q => q.queenId));
+            const earned = points * queenIds.filter(id => has.has(id)).length;
             const newTotal = Math.max(0, roster.currentPoints + earned);
-            rosters.push(await tx.roster.update({
+            rosters.push(toRoster(await tx.roster.update({
                 where: { recordId: roster.recordId },
                 data: { currentPoints: { set: newTotal } },
-            }));
+                include: rosterInclude,
+            })));
             scores.push({ rosterRecordId: roster.recordId, applied: newTotal - roster.currentPoints });
         }
-        const adjustment = await tx.pointAdjustment.create({
-            data: { leagueId, reason, queens, points, scores: { create: scores } },
-            include: { scores: true },
-        });
+        const adjustment = toAdjustment(await tx.pointAdjustment.create({
+            data: { leagueId, reason, points, scores: { create: scores }, queens: { create: queenPicks(queenIds) } },
+            include: adjustmentInclude,
+        }));
         return { adjustment, rosters };
     });
 
@@ -70,7 +88,7 @@ export const createPointAdjustment = async (
 export const undoPointAdjustment = async (email: string, adjustmentId: number): Promise<AdjustmentResult> => {
     const existing = await prisma.pointAdjustment.findUnique({ where: { id: adjustmentId } });
     if (!existing) throw new Error('ADJUSTMENT_NOT_FOUND');
-    const league = await prisma.league.findUnique({ where: { id: existing.leagueId } });
+    const league = await findLeague(existing.leagueId);
     if (!league) throw new Error('LEAGUE_NOT_FOUND');
     requireOwner(email, league);
 
@@ -81,7 +99,7 @@ export const undoPointAdjustment = async (email: string, adjustmentId: number): 
             data: { undoneAt: new Date() },
         });
         if (claim.count === 0) throw new Error('ALREADY_UNDONE');
-        const adjustment = await tx.pointAdjustment.findUniqueOrThrow({ where: { id: adjustmentId }, include: { scores: true } });
+        const adjustment = toAdjustment(await tx.pointAdjustment.findUniqueOrThrow({ where: { id: adjustmentId }, include: adjustmentInclude }));
 
         const appliedTo = new Map(adjustment.scores.map(s => [s.rosterRecordId, s.applied]));
         const ids = [...appliedTo.keys()];
@@ -91,10 +109,11 @@ export const undoPointAdjustment = async (email: string, adjustmentId: number): 
             const current = await tx.roster.findMany({ where: { recordId: { in: ids } }, orderBy: { recordId: 'asc' } });
             for (const roster of current) {
                 const newTotal = Math.max(0, roster.currentPoints - (appliedTo.get(roster.recordId) ?? 0));
-                rosters.push(await tx.roster.update({
+                rosters.push(toRoster(await tx.roster.update({
                     where: { recordId: roster.recordId },
                     data: { currentPoints: { set: newTotal } },
-                }));
+                    include: rosterInclude,
+                })));
             }
         }
         return { adjustment, rosters };
@@ -108,15 +127,15 @@ export const undoPointAdjustment = async (email: string, adjustmentId: number): 
 // Doc: A closed season's league is read from LeagueHistory, whose originalLeagueId is the live league's id.
 // Doc: Throws: LEAGUE_NOT_FOUND, NOT_A_MEMBER
 export const getPointAdjustments = async (rawEmail: string, leagueId: number): Promise<AdjustmentWithScores[]> => {
-    const select = { owner: true, users: true };
-    const league = await prisma.league.findUnique({ where: { id: leagueId }, select })
-        ?? await prisma.leagueHistory.findUnique({ where: { originalLeagueId: leagueId }, select });
+    const league = await findLeague(leagueId)
+        ?? await prisma.leagueHistory.findUnique({ where: { originalLeagueId: leagueId }, select: { owner: true, users: true } });
     if (!league) throw new Error('LEAGUE_NOT_FOUND');
     const email = normalizeEmail(rawEmail);
     if (league.owner !== email && !league.users.includes(email)) throw new Error('NOT_A_MEMBER');
-    return prisma.pointAdjustment.findMany({
+    const rows = await prisma.pointAdjustment.findMany({
         where: { leagueId },
-        include: { scores: true },
+        include: adjustmentInclude,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
+    return rows.map(toAdjustment);
 };

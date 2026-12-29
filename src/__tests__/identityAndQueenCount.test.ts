@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { League } from '@prisma/client';
+import { FlatLeague, leagueRow, rosterRow, joinRequestRow, queenFindMany, queenRows, userFindUnique, userId, SEASON_ID } from './helpers/relationRows';
 import prisma from '../db/prisma.client';
 import { createLeague, getLeaguesByUser, getInactiveLeaguesByUser } from '../controllers/league.controller';
 import { addUserToLeague } from '../controllers/leagueOps.controller';
@@ -12,10 +12,12 @@ jest.mock('../db/prisma.client', () => ({
     __esModule: true,
     default: {
         $transaction: jest.fn(),
-        league: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
+        league: { findFirst: jest.fn(), findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), create: jest.fn(), update: jest.fn() },
+        leagueMember: { create: jest.fn() },
+        user: { findUnique: jest.fn() },
         roster: { create: jest.fn() },
         leagueJoinRequest: { findUnique: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
-        activeSeasons: { findFirst: jest.fn() },
+        activeSeasons: { findFirst: jest.fn(), findUnique: jest.fn() },
         bracket: { findMany: jest.fn() },
         queen: { findMany: jest.fn() },
     },
@@ -29,17 +31,19 @@ jest.mock('../services/notification.service', () => ({ makeNewNotification: jest
 type M = jest.Mock;
 const db = prisma as unknown as {
     $transaction: M;
-    league: Record<'findFirst' | 'create' | 'update', M>;
+    league: Record<'findFirst' | 'findUnique' | 'findUniqueOrThrow' | 'create' | 'update', M>;
+    leagueMember: { create: M };
+    user: { findUnique: M };
     roster: { create: M };
     leagueJoinRequest: Record<'findUnique' | 'updateMany' | 'findUniqueOrThrow', M>;
-    activeSeasons: { findFirst: M };
+    activeSeasons: { findFirst: M; findUnique: M };
     bracket: { findMany: M };
     queen: { findMany: M };
 };
 
 const CALLER = 'CALLER@X.COM';
 const OTHER = 'OTHER@X.COM';
-const openLeague = (overrides: Partial<League> = {}): League => ({
+const openLeague = (overrides: Partial<FlatLeague> = {}): FlatLeague => ({
     id: 1, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: CALLER, users: [CALLER],
     maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, queenSelectionMode: 'OPEN', ...overrides,
 });
@@ -55,12 +59,11 @@ const authed = (extra: Record<string, unknown>) =>
 
 // Three brackets of three queens each.
 const useBrackets = () => {
-    db.activeSeasons.findFirst.mockResolvedValue({ isUsingBrackets: true });
-    db.bracket.findMany.mockResolvedValue([
-        { bracketName: 'A', queens: ['A1', 'A2', 'A3'] },
-        { bracketName: 'B', queens: ['B1', 'B2', 'B3'] },
-        { bracketName: 'C', queens: ['C1', 'C2', 'C3'] },
-    ]);
+    db.activeSeasons.findFirst.mockResolvedValue({ seasonId: SEASON_ID, isUsingBrackets: true });
+    // A bracket's queens are the queens whose bracketId is the bracket's (#117).
+    db.bracket.findMany.mockResolvedValue(['A', 'B', 'C'].map(b => ({
+        bracketName: b, queens: [1, 2, 3].map(i => ({ name: `${b}${i}` })),
+    })));
 };
 
 beforeEach(() => {
@@ -68,12 +71,17 @@ beforeEach(() => {
     db.$transaction.mockImplementation(async (arg: unknown) =>
         Array.isArray(arg) ? Promise.all(arg) : (arg as (tx: unknown) => Promise<unknown>)(prisma));
     db.league.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 1, ...data }));
+    db.league.findUniqueOrThrow.mockResolvedValue(leagueRow(openLeague()));
     db.league.update.mockResolvedValue({});
-    db.roster.create.mockImplementation(async ({ data }: { data: object }) => ({ recordId: 9, ...data }));
-    db.activeSeasons.findFirst.mockResolvedValue({ isUsingBrackets: false });
+    db.roster.create.mockResolvedValue(rosterRow({
+        recordId: 9, leagueName: 'Werk Room', username: CALLER, teamName: 'Team', franchise: 'USA', season: 19,
+        queens: [], currentPoints: 0, pointUpdates: [],
+    }));
+    db.user.findUnique.mockImplementation(userFindUnique);
+    db.activeSeasons.findFirst.mockResolvedValue({ seasonId: SEASON_ID, isUsingBrackets: false });
+    db.activeSeasons.findUnique.mockResolvedValue({ seasonId: SEASON_ID });
     db.bracket.findMany.mockResolvedValue([]);
-    db.queen.findMany.mockImplementation(async ({ where }: { where: { name: { in: string[] } } }) =>
-        where.name.in.map(name => ({ name })));
+    db.queen.findMany.mockImplementation(queenFindMany);
 });
 
 describe('identity comes from the JWT (#105)', () => {
@@ -104,11 +112,14 @@ describe('identity comes from the JWT (#105)', () => {
         } }) as never, res);
 
         expect(res.status).toHaveBeenCalledWith(201);
-        expect(db.league.create.mock.calls[0][0].data).toMatchObject({ owner: CALLER, users: [CALLER] });
+        // The owner and the only member are the caller's account (#117).
+        expect(db.league.create.mock.calls[0][0].data).toMatchObject({
+            ownerId: userId(CALLER), members: { create: [{ userId: userId(CALLER), joinedAt: expect.any(Date) }] },
+        });
     });
 
     it('addUserToLeague adds the caller, not the username in the body', async () => {
-        db.league.findFirst.mockResolvedValue(openLeague({ owner: OTHER, users: [OTHER], maxQueensPerTeam: 1 }));
+        db.league.findFirst.mockResolvedValue(leagueRow(openLeague({ owner: OTHER, users: [OTHER], maxQueensPerTeam: 1 })));
         const res = mockRes();
 
         await addUserToLeague(authed({ body: {
@@ -116,7 +127,9 @@ describe('identity comes from the JWT (#105)', () => {
         } }) as never, res);
 
         expect(res.status).toHaveBeenCalledWith(201);
-        expect(db.roster.create.mock.calls[0][0].data).toMatchObject({ username: CALLER });
+        expect(db.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { email: CALLER } }));
+        expect(db.roster.create.mock.calls[0][0].data).toMatchObject({ userId: userId(CALLER) });
+        expect(db.leagueMember.create).toHaveBeenCalledWith({ data: { leagueId: 1, userId: userId(CALLER) } });
     });
 });
 
@@ -128,10 +141,10 @@ describe('maxQueensPerTeam is the exact queen count (#56)', () => {
     });
 
     it('regular season: rejects names that are not queens of that franchise and season', async () => {
-        db.queen.findMany.mockResolvedValue([{ name: 'A' }, { name: 'B' }]);
+        db.queen.findMany.mockResolvedValue(queenRows(['A', 'B']));
         expect(await validateQueenSelection('USA', 19, 3, ['A', 'B', 'Not A Queen'])).toMatch(/Unknown queen\(s\) for USA season 19: Not A Queen/);
         expect(db.queen.findMany).toHaveBeenCalledWith(expect.objectContaining({
-            where: { franchise: 'USA', season: 19, name: { in: ['A', 'B', 'Not A Queen'] } },
+            where: { seasonId: SEASON_ID, name: { in: ['A', 'B', 'Not A Queen'] } },
         }));
     });
 
@@ -180,11 +193,11 @@ describe('maxQueensPerTeam is the exact queen count (#56)', () => {
     });
 
     it('approveJoinRequest rejects a stored OPEN pick with the wrong count', async () => {
-        db.leagueJoinRequest.findUnique.mockResolvedValue({
+        db.leagueJoinRequest.findUnique.mockResolvedValue(joinRequestRow({
             id: 7, leagueName: 'Werk Room', franchise: 'USA', season: 19, requester: OTHER,
             teamName: 'Team', queens: ['A', 'B'], status: 'PENDING',
-        });
-        db.league.findFirst.mockResolvedValue(openLeague());
+        }));
+        db.league.findUnique.mockResolvedValue(leagueRow(openLeague()));
 
         await expect(approveJoinRequest(7, CALLER)).rejects.toThrow('INVALID_QUEENS');
         expect(db.leagueJoinRequest.updateMany).not.toHaveBeenCalled();

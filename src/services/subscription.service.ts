@@ -61,9 +61,7 @@ export const handleWebhook = async (): Promise<void> => {
 
 // Doc: Returns true if a free (non-member) user is already at the 1-league cap (owner or member of
 // Doc: >=1 league). Paying members (hasActiveMembership) are always exempt. Reuses the same
-// Doc: OR: [{owner}, {users: {has}}] query shape user.service.ts's getUserRecord uses to compute
-// Doc: "how many leagues is this user in" — membership isn't a join table in this schema, so league
-// Doc: participation has to be counted this way rather than via a relation.
+// Doc: owner-or-member question user.service.ts's getUserRecord asks, through LeagueMember (#117).
 // Doc: Args: email (string) - the user's email
 // Doc: Returns: Promise<boolean> - true if the user is free-tier and already in >=1 league
 export const isOverFreeLeagueLimit = async (rawEmail: string): Promise<boolean> => {
@@ -71,6 +69,6 @@ export const isOverFreeLeagueLimit = async (rawEmail: string): Promise<boolean> 
     const user = await prisma.user.findUniqueOrThrow({ where: { email }, include: { membership: true } });
     if (user.membership?.hasActiveMembership) return false;
 
-    const count = await prisma.league.count({ where: { OR: [{ owner: email }, { users: { has: email } }] } });
+    const count = await prisma.league.count({ where: { OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }] } });
     return count >= 1;
 };

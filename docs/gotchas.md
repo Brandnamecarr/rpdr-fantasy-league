@@ -4,14 +4,15 @@
 
 ## Identity & auth
 
-- **Emails are stored trimmed and UPPERCASE in every column.** `protect` normalizes `req.user.email`, and every service that writes or looks up an email runs it through `normalizeEmail()` (`src/util/email/normalizeEmail.ts`). New code that touches an email column must do the same. `Notification.source` is the exception: sender labels such as `SERVER` keep their case and only emails are normalized. Restoring an old database dump doesn't normalize, so rerun the `normalize_emails_uppercase` migration's SQL after one.
+- **Emails are stored trimmed and UPPERCASE in every column.** `protect` normalizes `req.user.email`, and every service that writes or looks up an email runs it through `normalizeEmail()` (`src/util/email/normalizeEmail.ts`). New code that touches an email column must do the same. `Notification.source` is the exception: sender labels such as `SERVER` keep their case and only emails are normalized.
 - **Admin is one role (#112):** an `ADMIN_EMAIL` owner or a `User.isAdmin` granted admin, checked only through `isAdminUser` / `isAdminRecord` in `TokenManager.ts`. For a new admin-only JWT route, mount `requireAdmin` after `protect`. Don't compare against `ADMIN_EMAIL` or `User.isAdmin` directly: only the owner-only grant/revoke path (`requireOwnerOrAdminKey`) uses `isAdminEmail` on its own. See [architecture.md](architecture.md#the-admin-role-112). The web's `VITE_ADMIN_EMAIL` still decides its admin UI until the web follow-up switches it to the `isAdmin` login field.
 - JWTs expire after 1 hour and there's no refresh token. Without `JWT_SECRET`, development signs with `'testing'`; production refuses to start.
 
 ## Data
 
-- **A league is identified by `(franchise, season, leagueName)`**, not by name alone (#116): the same name can exist in another season. Every lookup of a league, its rosters or its join requests must filter by all three (or by `League.id`). Routes that find a league by name use `readLeagueKey()` (`src/util/league/leagueKey.ts`) and return 400 without all three.
-- There are no foreign keys between leagues, rosters, queens and users; they're joined by strings. Renaming a queen or user doesn't cascade. See [data-model.md](data-model.md).
+- **A league name is unique only within a season** (#116). Routes that find a league by name use `readLeagueKey()` (`src/util/league/leagueKey.ts`), return 400 without `leagueName`, `franchise` and `season`, and look it up with `leagueWhere()` (`src/util/relations/resolve.ts`). Everything else uses `League.id`.
+- **Read rows through `src/util/relations/views.ts`** (#117). Tables hold IDs; the views rebuild the emails, queen names and `franchise`/`season` that responses carry. The history tables still hold strings. See [data-model.md](data-model.md).
+- **Database dumps from before #117 can't be restored**: their tables have the old columns. A restore is all or nothing: it runs in one transaction, and any bad row rolls the whole restore back.
 - **Archiving a season can't be undone.** Only `POST /admin/closeSeason` does it (#122). Fan surveys are kept in the history tables (#120), but the season's episodes can no longer be rescored.
 - The Prisma enum `ActivityStatus` includes `UPCOMING`; the web's copy doesn't.
 

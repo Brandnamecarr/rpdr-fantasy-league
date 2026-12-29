@@ -117,7 +117,7 @@ describe('scheduler runs on one instance', () => {
 
     it('the lease holder scores closed surveys and prunes old executions', async () => {
         db.$executeRaw.mockResolvedValue(1);
-        db.fanSurvey.findMany.mockResolvedValue([{ franchise: 'USA', season: 19, episode: 3 }]);
+        db.fanSurvey.findMany.mockResolvedValue([{ episode: 3, seasonRecord: { franchise: 'USA', season: 19 } }]);
         (computeFanSurvey as M).mockResolvedValue({ status: 'computed', rosters: [] });
 
         expect(await runSchedulerTick()).toBe(true);

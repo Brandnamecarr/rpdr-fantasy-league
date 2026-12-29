@@ -16,4 +16,6 @@
 4. Commit `schema.prisma` and the new migration folder together. Never edit a migration that has already been applied.
 5. If the change affects a shape the web uses, update `rpdr-fantasy-web/src/components/utilities/types.ts` too (see [../contracts.md](../contracts.md)).
 6. If you add or remove a table, add or remove its entry in `DUMP_TABLES` in `src/services/admin.service.ts` (in foreign-key order, parents first) and its key in `DatabaseDumpTables` in `src/types/api-types.ts`, so backups and restores cover it. `npm run build` fails until both match the schema. Separately, add a `TABLE_REGISTRY` entry in the same file if the table should appear in the admin Database tab; that list isn't checked.
-7. Update [../data-model.md](../data-model.md) if the change adds a concept or a new kind of join.
+7. Link new tables by ID with a real foreign key and pick `onDelete` on purpose (see [../data-model.md](../data-model.md)). If a response needs names, add an include and mapper to `src/util/relations/views.ts`.
+8. A migration that reshapes existing data should check its input first and stop with a clear message (see `20261229120000_real_relations`), and get a real-database test like `src/__tests__/migration/` (`npm run test:migration`).
+9. Update [../data-model.md](../data-model.md) if the change adds a concept or a new kind of join.
