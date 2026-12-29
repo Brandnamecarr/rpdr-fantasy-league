@@ -2,7 +2,7 @@
 // Doc: Extends base Express Request types with specific body structures for different endpoints.
 // Doc: Internal (non-HTTP) types live in ./domain-types instead.
 import {Request} from 'express';
-import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode, EpisodeRosterScore, FanSurveyHistory, FanSurveyDataHistory, WorkflowExecution, JobLease, LeagueInvite, PointAdjustment, PointAdjustmentScore, LeagueMember, RosterQueen, JoinRequestQueen, PointAdjustmentQueen, FanSurveyVote, SeasonFinaleVote, EpisodeResultQueen } from "@prisma/client";
+import { QueenStatus, BracketName, User, League, Roster, LeagueHistory, RosterHistory, Notification, NotificationType, Queen, ActiveSeasons, Bracket, FanSurvey, FanSurveyData, SeasonFinaleResponse, EpisodeResult, WeeklySurveyResult, Membership, LeagueJoinRequest, WorkflowExecutionResults, QueenSelectionMode, EpisodeRosterScore, FanSurveyHistory, FanSurveyDataHistory, WorkflowExecution, JobLease, LeagueInvite, PointAdjustment, PointAdjustmentScore, LeagueMember, RosterQueen, JoinRequestQueen, PointAdjustmentQueen, FanSurveyVote, SeasonFinaleVote, EpisodeResultQueen, SurveyJob, SurveyJobStatus } from "@prisma/client";
 import { Roster as RosterView } from "../util/relations/views";
 import { UserTokenPayload, LogEntry } from './domain-types';
 
@@ -202,6 +202,35 @@ export interface ComputeFanSurveyBody {
     bracketName?: BracketName;
 }
 
+// Doc: One survey scoring job as GET /admin/surveyJobs and the job actions return it (#111).
+// Doc: Dates are ISO strings on the wire. `result` is what the last run did; `error` why it failed.
+export interface SurveyJobView {
+    id: number;
+    surveyId: number;
+    franchise: string;
+    season: number;
+    episode: number;
+    status: SurveyJobStatus;
+    scheduledFor: Date;
+    startedAt: Date | null;
+    finishedAt: Date | null;
+    attempts: number;
+    result: SurveyJobResult | null;
+    error: string | null;
+}
+
+// Doc: SurveyJob.result: computeFanSurvey's result status, how many rosters it updated, and what started the run.
+export interface SurveyJobResult {
+    status: string;
+    rostersUpdated?: number;
+    trigger: 'scheduler' | 'manual';
+}
+
+// Doc: Request body for POST /admin/surveyJobs/rerun, /cancel and /closeNow (#111).
+export interface SurveyJobActionBody {
+    jobId: number;
+}
+
 // Doc: Request body for POST /leagueOps/submitSeasonFinale.
 export interface SubmitSeasonFinaleBody {
     franchise: string;
@@ -307,6 +336,7 @@ export interface DatabaseDumpTables {
     workflowExecutionResults: DumpTable<WorkflowExecutionResults>;
     workflowExecutions: DumpTable<WorkflowExecution>;
     jobLeases: DumpTable<JobLease>;
+    surveyJobs: DumpTable<SurveyJob>;
 }
 
 // Doc: A full database dump: the GET /admin/dump response and the S3 database_backup/<date-time>/dump.json.

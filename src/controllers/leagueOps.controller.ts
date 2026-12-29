@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import * as leagueOpsService from '../services/leagueOps.service';
+import { computeSurveyNow } from '../services/surveyJob.service';
 import { getSurveyLooks as listSurveyLooks } from '../services/surveyLooks.service';
 import logger from "../util/logger/LoggerImpl";
 import * as leagueService from '../services/league.service';
@@ -395,6 +396,7 @@ export const submitFanSurvey = async (req: AuthRequest<SubmitFanSurveyBody>, res
 
 // Doc: Tallies fan survey votes for an episode and applies point adjustments to all rosters.
 // Doc: Body: {franchise, season, episode} — should only be called after the Friday-Thursday window closes.
+// Doc: Runs through the survey's scoring job (#111), so the run shows in the Workflows tab; 409 while the job is running.
 // Doc: Route: POST /leagueOps/computeFanSurvey
 export const computeFanSurvey = async (req: Request<unknown, unknown, ComputeFanSurveyBody>, res: Response) => {
     const { franchise, season, episode, bracketName } = req.body;
@@ -407,7 +409,7 @@ export const computeFanSurvey = async (req: Request<unknown, unknown, ComputeFan
     logger.info('LeagueOps.Controller.ts: computeFanSurvey() - request received', { franchise, season, episode, bracketName });
 
     try {
-        const resp = await leagueOpsService.computeFanSurvey(franchise, Number(season), Number(episode), bracketName);
+        const resp = await computeSurveyNow(franchise, Number(season), Number(episode), bracketName);
         switch (resp.status) {
             case 'already_computed':
                 logger.info('LeagueOps.Controller.ts: computeFanSurvey() - survey already computed', { franchise, season, episode });
@@ -422,6 +424,9 @@ export const computeFanSurvey = async (req: Request<unknown, unknown, ComputeFan
                 return res.status(201).json({ updatedRosters: resp.rosters.length, rosters: resp.rosters });
         }
     } catch (error) {
+        if (error instanceof Error && error.message === 'JOB_RUNNING') {
+            return res.status(409).json({ Error: 'This survey is being scored right now. Try again in a minute.' });
+        }
         logger.error('LeagueOps.Controller.ts: computeFanSurvey() - unexpected error', { error });
         return res.status(500).json({ Error: 'Error computing fan survey results' });
     }

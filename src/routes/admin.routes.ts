@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { protectAdmin } from '../util/credentials/TokenManager';
 import * as adminController from '../controllers/admin.controller';
+import * as surveyJobController from '../controllers/surveyJob.controller';
 
 const router = Router();
 
@@ -51,5 +52,15 @@ router.get('/tables/:table',       protectAdmin, adminController.getAdminTableRe
 router.get('/workflows',                     protectAdmin, adminController.listWorkflows);
 router.post('/workflows/execute',            protectAdmin, adminController.executeWorkflow);
 router.get('/workflows/status/:executionId', protectAdmin, adminController.getWorkflowStatus);
+
+// Survey scoring jobs (#111), shown in the Workflows tab
+// Doc: GET /admin/surveyJobs - The latest survey scoring jobs, latest due first
+router.get('/surveyJobs',            protectAdmin, surveyJobController.listSurveyJobs);
+// Doc: POST /admin/surveyJobs/rerun - Queue a FAILED job again (body: {jobId})
+router.post('/surveyJobs/rerun',     protectAdmin, surveyJobController.rerunSurveyJob);
+// Doc: POST /admin/surveyJobs/cancel - Cancel a WAITING job (body: {jobId})
+router.post('/surveyJobs/cancel',    protectAdmin, surveyJobController.cancelSurveyJob);
+// Doc: POST /admin/surveyJobs/closeNow - Close a WAITING job's survey now and score it on the next tick (body: {jobId})
+router.post('/surveyJobs/closeNow',  protectAdmin, surveyJobController.closeSurveyJobNow);
 
 export default router;

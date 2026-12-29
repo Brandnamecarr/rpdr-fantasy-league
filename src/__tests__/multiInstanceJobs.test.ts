@@ -2,7 +2,7 @@ import prisma from '../db/prisma.client';
 import { startWorkflowExecution, getExecutionStatus, pruneOldExecutions } from '../services/workflow.service';
 import { runSchedulerTick } from '../util/server/surveyScheduler';
 import { acquireJobLease } from '../util/jobs/jobLease';
-import { computeFanSurvey } from '../services/leagueOps.service';
+import { runDueSurveyJobs } from '../services/surveyJob.service';
 
 // Doc: #123: background jobs are safe with more than one server instance. Workflow status lives in the
 // Doc: database, and the scheduler runs only on the instance holding the JobLease.
@@ -13,14 +13,13 @@ jest.mock('../db/prisma.client', () => ({
         $executeRaw: jest.fn(),
         workflowExecution: { create: jest.fn(), update: jest.fn(), findUnique: jest.fn(), deleteMany: jest.fn() },
         workflowExecutionResults: { create: jest.fn() },
-        fanSurvey: { findMany: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
     __esModule: true,
     default: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
-jest.mock('../services/leagueOps.service', () => ({ computeFanSurvey: jest.fn() }));
+jest.mock('../services/surveyJob.service', () => ({ runDueSurveyJobs: jest.fn() }));
 jest.mock('../workflows/workflow.definitions', () => {
     const steps = [
         { name: 'first', run: jest.fn().mockResolvedValue('ok') },
@@ -37,7 +36,6 @@ const db = prisma as unknown as {
     $executeRaw: M;
     workflowExecution: Record<'create' | 'update' | 'findUnique' | 'deleteMany', M>;
     workflowExecutionResults: { create: M };
-    fanSurvey: { findMany: M };
 };
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -111,17 +109,24 @@ describe('scheduler runs on one instance', () => {
     it('an instance without the lease does nothing', async () => {
         db.$executeRaw.mockResolvedValue(0);
         expect(await runSchedulerTick()).toBe(false);
-        expect(db.fanSurvey.findMany).not.toHaveBeenCalled();
+        expect(runDueSurveyJobs).not.toHaveBeenCalled();
         expect(db.workflowExecution.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('the lease holder scores closed surveys and prunes old executions', async () => {
+    it('the lease holder runs due survey jobs (#111) and prunes old executions', async () => {
         db.$executeRaw.mockResolvedValue(1);
-        db.fanSurvey.findMany.mockResolvedValue([{ episode: 3, seasonRecord: { franchise: 'USA', season: 19 } }]);
-        (computeFanSurvey as M).mockResolvedValue({ status: 'computed', rosters: [] });
+        (runDueSurveyJobs as M).mockResolvedValue(1);
 
         expect(await runSchedulerTick()).toBe(true);
-        expect(computeFanSurvey).toHaveBeenCalledWith('USA', 19, 3);
+        expect(runDueSurveyJobs).toHaveBeenCalledTimes(1);
+        expect(db.workflowExecution.deleteMany).toHaveBeenCalled();
+    });
+
+    it('still prunes when running the survey jobs throws', async () => {
+        db.$executeRaw.mockResolvedValue(1);
+        (runDueSurveyJobs as M).mockRejectedValue(new Error('db down'));
+
+        expect(await runSchedulerTick()).toBe(true);
         expect(db.workflowExecution.deleteMany).toHaveBeenCalled();
     });
 });

@@ -18,6 +18,7 @@ jest.mock('../db/prisma.client', () => ({
         fanSurvey: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
         fanSurveyData: { findMany: jest.fn() },
         bracket: { findFirst: jest.fn() },
+        surveyJob: { upsert: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
@@ -38,6 +39,7 @@ const db = prisma as unknown as {
     fanSurvey: Record<'findUnique' | 'update' | 'updateMany', M>;
     fanSurveyData: { findMany: M };
     bracket: { findFirst: M };
+    surveyJob: Record<'upsert' | 'updateMany' | 'findUniqueOrThrow', M>;
 };
 
 const roster: FlatRoster = {
@@ -70,6 +72,10 @@ beforeEach(() => {
     db.queen.findMany.mockImplementation(queenFindMany);
     db.episodeResult.findUniqueOrThrow.mockResolvedValue({ id: 30 });
     db.fanSurvey.updateMany.mockResolvedValue({ count: 1 });
+    // The manual route runs through the survey's job (#111).
+    db.surveyJob.upsert.mockResolvedValue({ id: 9 });
+    db.surveyJob.updateMany.mockResolvedValue({ count: 1 });
+    db.surveyJob.findUniqueOrThrow.mockResolvedValue({ id: 9, attempts: 1, survey: { episode: 3, seasonRecord: { franchise: 'USA', season: 19 } } });
 });
 
 describe('weeklyUpdate rerun guard (#108)', () => {
