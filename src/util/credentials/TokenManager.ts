@@ -25,13 +25,34 @@ export const ADMIN_EMAILS = (process.env.ADMIN_EMAIL ?? '')
 export const isAdminEmail = (email?: string | null): boolean =>
     !!email && ADMIN_EMAILS.includes(normalizeEmail(email));
 
-// Doc: The one definition of "admin" (#169): in the ADMIN_EMAIL allowlist, or User.isAdmin = true.
-// Doc: Used by requireAdmin and by league membership checks (league.service.assertCanViewLeague). Throws on a lookup failure.
+// Doc: The one definition of "admin" (#169, #112). Two tiers:
+// Doc: - owners: emails in the ADMIN_EMAIL env allowlist. Always admin; can't be changed through the API.
+// Doc: - granted admins: User.isAdmin = true, set at runtime through POST /users/setAdmin.
+// Doc: Every admin check (requireAdmin, notification handlers, league privacy, login's isAdmin field) goes
+// Doc: through this. It reads the database on each call, so a revoked admin loses access on their next request.
+// Doc: Throws on a lookup failure.
 export const isAdminUser = async (email: string): Promise<boolean> => {
     if (isAdminEmail(email)) return true;
     const user = await prisma.user.findUnique({ where: { email: normalizeEmail(email) }, select: { isAdmin: true } });
     return !!user?.isAdmin;
 };
+
+// Doc: The same rule as isAdminUser for a User row the caller already loaded (login, getUserRecord), so no extra query.
+export const isAdminRecord = (user: { email: string; isAdmin: boolean }): boolean =>
+    isAdminEmail(user.email) || user.isAdmin;
+
+// Doc: The account the admin key acts as (GET /admin/getJwt and protect's X-RPDR-As-Admin path): the first
+// Doc: ADMIN_EMAIL owner with an account, or else the first granted admin. Null when neither exists.
+export const findAdminAccount = async (): Promise<{ id: number; email: string } | null> => {
+    const select = { id: true, email: true };
+    if (ADMIN_EMAILS.length > 0) {
+        const owner = await prisma.user.findFirst({ where: { email: { in: ADMIN_EMAILS } }, select });
+        if (owner) return owner;
+    }
+    return prisma.user.findFirst({ where: { isAdmin: true }, orderBy: { id: 'asc' }, select });
+};
+
+export const NO_ADMIN_ACCOUNT_ERROR = 'No admin account found: create a user with an email listed in ADMIN_EMAIL, or grant one with POST /users/setAdmin';
 
 
 // Doc: Secret key for JWT signing — must be set via JWT_SECRET env var.
@@ -123,7 +144,7 @@ export const protectAdmin = (req: Request, res: Response, next: NextFunction) =>
 
 // Doc: Express middleware that protects routes with the caller's JWT. It reads, in order:
 // Doc: 1. Authorization: Bearer <jwt> (iOS app, scripts).
-// Doc: 2. With the X-RPDR-As-Admin header: a valid admin session cookie, acting as the first ADMIN_EMAIL account.
+// Doc: 2. With the X-RPDR-As-Admin header: a valid admin session cookie, acting as findAdminAccount().
 // Doc: 3. The rpdr_session cookie. Cookie auth also requires the X-RPDR-Client header (CSRF guard, see authCookies.ts).
 // Doc: Returns: void - Calls next() on success or returns 401/403/500 error response
 export const protect = async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -136,9 +157,9 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
             return res.status(401).json({Error: 'Admin session expired or missing'});
         }
         try {
-            const admin = await prisma.user.findFirst({ where: { email: { in: ADMIN_EMAILS } }, select: { id: true, email: true } });
+            const admin = await findAdminAccount();
             if (!admin) {
-                return res.status(404).json({ Error: 'No admin account found — create a user with an email listed in ADMIN_EMAIL' });
+                return res.status(404).json({ Error: NO_ADMIN_ACCOUNT_ERROR });
             }
             req.user = { id: admin.id, email: normalizeEmail(admin.email) };
             return next();
@@ -178,8 +199,7 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
 
 // Doc: Express middleware for routes only admins may call. Mount it AFTER `protect` (it reads req.user).
 // Doc: A caller is an admin per isAdminUser: their JWT email is in the ADMIN_EMAIL allowlist or their
-// Doc: User row has isAdmin = true. The admin panel's JWT from GET /admin/getJwt is issued for an
-// Doc: ADMIN_EMAIL account, so admin-panel calls pass.
+// Doc: User row has isAdmin = true. The admin panel's calls act as findAdminAccount(), so they pass.
 // Doc: Returns: calls next() for admins; 403 for authenticated non-admins; 401 if protect didn't run; 500 on lookup failure
 export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFunction) => {
     const email = req.user?.email;
@@ -197,4 +217,31 @@ export const requireAdmin = async (req: AuthRequest, res: Response, next: NextFu
     }
     logger.error('TokenManager.requireAdmin() -> non-admin attempted an admin-only route', {email, method: req.method, path: req.originalUrl, ip: req.ip});
     return res.status(403).json({Error: 'Admin access required'});
+};
+
+// Doc: Express middleware for granting and revoking admin (POST /users/setAdmin, #112). Use it instead of
+// Doc: protect + requireAdmin. Passes with:
+// Doc: - Authorization: Bearer <ADMIN_API_KEY>, or a valid admin session cookie (the admin panel), or
+// Doc: - a user JWT (as protect reads it) for an ADMIN_EMAIL owner.
+// Doc: Granted admins (User.isAdmin only) get 403, so a granted admin can't grant admin to anyone else.
+// Doc: Sets res.locals.adminActor for the audit log: 'admin-key', 'admin-session' or the owner's email.
+export const requireOwnerOrAdminKey = async (req: AuthRequest, res: Response, next: NextFunction) => {
+    const bearer = req.headers.authorization?.split(' ')[1];
+    if (bearer && isValidAdminKey(bearer)) {
+        res.locals.adminActor = 'admin-key';
+        return next();
+    }
+    if (!bearer && hasValidAdminSession(req)) {
+        res.locals.adminActor = 'admin-session';
+        return next();
+    }
+    return protect(req, res, () => {
+        const email = req.user?.email;
+        if (!isAdminEmail(email)) {
+            logger.error('TokenManager.requireOwnerOrAdminKey() -> caller is not an ADMIN_EMAIL owner', {email, method: req.method, path: req.originalUrl, ip: req.ip});
+            return res.status(403).json({Error: 'Only an owner (ADMIN_EMAIL) or the admin key can grant or revoke admin'});
+        }
+        res.locals.adminActor = email;
+        return next();
+    });
 };

@@ -5,7 +5,7 @@
 ## Identity & auth
 
 - **Emails are stored trimmed and UPPERCASE in every column.** `protect` normalizes `req.user.email`, and every service that writes or looks up an email runs it through `normalizeEmail()` (`src/util/email/normalizeEmail.ts`). New code that touches an email column must do the same. `Notification.source` is the exception: sender labels such as `SERVER` keep their case and only emails are normalized. Restoring an old database dump doesn't normalize, so rerun the `normalize_emails_uppercase` migration's SQL after one.
-- There are **four admin mechanisms**: the admin key, the `ADMIN_EMAIL` allowlist, the `User.isAdmin` flag, and the web's `VITE_ADMIN_EMAIL`. See [architecture.md](architecture.md#auth-four-separate-mechanisms). For a new admin-only JWT route, mount `requireAdmin` after `protect` (it accepts either the allowlist or the flag); otherwise pick the one that matches the neighboring code, and say which one in your PR.
+- **Admin is one role (#112):** an `ADMIN_EMAIL` owner or a `User.isAdmin` granted admin, checked only through `isAdminUser` / `isAdminRecord` in `TokenManager.ts`. For a new admin-only JWT route, mount `requireAdmin` after `protect`. Don't compare against `ADMIN_EMAIL` or `User.isAdmin` directly: only the owner-only grant/revoke path (`requireOwnerOrAdminKey`) uses `isAdminEmail` on its own. See [architecture.md](architecture.md#the-admin-role-112). The web's `VITE_ADMIN_EMAIL` still decides its admin UI until the web follow-up switches it to the `isAdmin` login field.
 - JWTs expire after 1 hour and there's no refresh token. Without `JWT_SECRET`, development signs with `'testing'`; production refuses to start.
 
 ## Data
