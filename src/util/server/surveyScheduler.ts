@@ -16,14 +16,14 @@ async function computeClosedSurveys(): Promise<void> {
     const now = new Date();
     const closedUncomputed = await prisma.fanSurvey.findMany({
         where: { endDate: { lt: now }, computed: false },
-        select: { franchise: true, season: true, episode: true },
+        select: { episode: true, seasonRecord: { select: { franchise: true, season: true } } },
     });
 
     if (closedUncomputed.length === 0) return;
 
     logger.info(`SurveyScheduler: found ${closedUncomputed.length} uncomputed closed survey(s)`);
 
-    for (const { franchise, season, episode } of closedUncomputed) {
+    for (const { seasonRecord: { franchise, season }, episode } of closedUncomputed) {
         try {
             const result = await computeFanSurvey(franchise, season, episode);
             switch (result.status) {

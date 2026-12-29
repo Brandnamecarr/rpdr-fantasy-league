@@ -54,9 +54,11 @@ describe('searchAvailableLeagues', () => {
         await searchAvailableLeagues({ email: 'me@x.com', page: 1, pageSize: 20 });
 
         const { sql, values } = sqlOfCall(0);
-        expect(sql).toContain('COALESCE(array_length(l."users", 1), 0) < l."maxPlayers"');
-        expect(sql).toContain('UPPER(l."owner") <>');
-        expect(sql).toContain('unnest(l."users")');
+        // Members are LeagueMember rows and the owner is a User row (#117).
+        expect(sql).toContain('(SELECT COUNT(*) FROM "LeagueMember" m WHERE m."leagueId" = l."id") < l."maxPlayers"');
+        expect(sql).toContain('UPPER(o."email") <>');
+        expect(sql).toContain('JOIN "User" mu ON mu."id" = m."userId"');
+        expect(sql).toContain('JOIN "ActiveSeasons" s ON s."seasonId" = l."seasonId"');
         expect(sql).not.toContain('ILIKE');
         expect(sql).toContain('l."queenSelectionMode"::text AS "queenSelectionMode"');
         expect(values).toContain('ME@X.COM');
@@ -70,8 +72,8 @@ describe('searchAvailableLeagues', () => {
 
         const { sql, values } = sqlOfCall(0);
         expect(sql).toContain('l."leagueName" ILIKE');
-        expect(sql).toContain('l."franchise" =');
-        expect(sql).toContain('l."season" =');
+        expect(sql).toContain('s."franchise" =');
+        expect(sql).toContain('s."season" =');
         expect(values).toEqual(expect.arrayContaining(['%drag%', 'USA', 19, 10, 20]));
         // The count query uses the same filters
         expect(sqlOfCall(1).values).toEqual(expect.arrayContaining(['%drag%', 'USA', 19]));

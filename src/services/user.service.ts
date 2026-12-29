@@ -2,7 +2,8 @@ import prisma from "../db/prisma.client";
 import logger from "../util/logger/LoggerImpl";
 import { normalizeEmail } from '../util/email/normalizeEmail';
 import { isAdminRecord } from '../util/credentials/TokenManager';
-import {League, User, Roster} from '@prisma/client';
+import { User } from '@prisma/client';
+import { League, leagueInclude, toLeague, rosterInclude, toRoster } from '../util/relations/views';
 
 // Doc: Queries the database for all user records.
 // Doc: Args: None
@@ -71,18 +72,14 @@ export const getUserRecord = async (email: string) => {
 
  // Create the two primary league queries (Promises)
     const ownedLeaguesPromise = prisma.league.findMany({
-        where: {
-            owner: userRecord.email,
-        },
-    });
+        where: { ownerId: userRecord.id },
+        include: leagueInclude,
+    }).then(rows => rows.map(toLeague));
 
     const joinedLeaguesPromise = prisma.league.findMany({
-        where: {
-            users: {
-                has: userRecord.email,
-            },
-        },
-    });
+        where: { members: { some: { userId: userRecord.id } } },
+        include: leagueInclude,
+    }).then(rows => rows.map(toLeague));
 
     // Await both promises concurrently for optimal performance
     const [ownedLeaguesData, joinedLeaguesData] = await Promise.all([
@@ -104,12 +101,10 @@ export const getUserRecord = async (email: string) => {
 
     // Load the user's Roster records for their unique leagues. A league is keyed by name, franchise
     // and season (#116), since the same name can be reused in another season.
-    const userRosters = uniqueLeagues.length === 0 ? [] : await prisma.roster.findMany({
-        where: {
-            username: userRecord.email, // Filter by the specific user
-            OR: uniqueLeagues.map(league => ({ leagueName: league.leagueName, franchise: league.franchise, season: league.season })),
-        },
-    });
+    const userRosters = uniqueLeagues.length === 0 ? [] : (await prisma.roster.findMany({
+        where: { userId: userRecord.id, leagueId: { in: uniqueLeagues.map(league => league.id) } },
+        include: rosterInclude,
+    })).map(toRoster);
 
     // --- Return Combined Data ---
     // Doc: Strip the password hash; this record is returned to the client by GET /users/getUserRecord.

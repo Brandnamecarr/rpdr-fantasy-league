@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
-import { ActivityStatus, JoinRequestStatus, League, LeagueInvite, Roster } from '@prisma/client';
+import { ActivityStatus, JoinRequestStatus, LeagueInvite, Prisma } from '@prisma/client';
+import { League, Roster, leagueInclude, toLeague } from '../util/relations/views';
 import prisma from '../db/prisma.client';
 import { AvailableLeague } from '../types/api-types';
 import logger from '../util/logger/LoggerImpl';
@@ -19,8 +20,13 @@ export class InvalidQueensError extends Error {
 // Doc: 128 random bits, URL-safe. The code lets anyone signed in join the league, so never log it.
 const newInviteCode = (): string => randomBytes(16).toString('base64url');
 
+const findLeague = async (db: Prisma.TransactionClient | typeof prisma, id: number): Promise<League | null> => {
+    const row = await db.league.findUnique({ where: { id }, include: leagueInclude });
+    return row ? toLeague(row) : null;
+};
+
 const requireOwnedLeague = async (rawEmail: string, leagueId: number): Promise<League> => {
-    const league = await prisma.league.findUnique({ where: { id: leagueId } });
+    const league = await findLeague(prisma, leagueId);
     if (!league) throw new Error('LEAGUE_NOT_FOUND');
     if (league.owner !== normalizeEmail(rawEmail)) throw new Error('NOT_OWNER');
     return league;
@@ -62,7 +68,7 @@ const assertCanJoin = async (email: string, league: League): Promise<void> => {
 
 const findInvitedLeague = async (code: string): Promise<League> => {
     const invite = await prisma.leagueInvite.findUnique({ where: { code } });
-    const league = invite && await prisma.league.findUnique({ where: { id: invite.leagueId } });
+    const league = invite && await findLeague(prisma, invite.leagueId);
     if (!league) throw new Error('INVITE_NOT_FOUND');
     return league;
 };
@@ -101,7 +107,7 @@ export const joinByInvite = async (rawEmail: string, code: string, teamName: str
     const { roster, requestIds } = await prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT "id" FROM "League" WHERE "id" = ${invited.id} FOR UPDATE`;
         const invite = await tx.leagueInvite.findUnique({ where: { code } });
-        const league = await tx.league.findUnique({ where: { id: invited.id } });
+        const league = await findLeague(tx, invited.id);
         if (!invite || !league) throw new Error('INVITE_NOT_FOUND');
         await assertCanJoin(email, league);
 
@@ -109,10 +115,7 @@ export const joinByInvite = async (rawEmail: string, code: string, teamName: str
         if (!created) throw new Error('LEAGUE_FULL');
 
         const pending = await tx.leagueJoinRequest.findMany({
-            where: {
-                leagueName: league.leagueName, franchise: league.franchise, season: league.season,
-                requester: email, status: JoinRequestStatus.PENDING,
-            },
+            where: { leagueId: league.id, requesterUser: { email }, status: JoinRequestStatus.PENDING },
             select: { id: true },
         });
         const ids = pending.map(r => r.id);

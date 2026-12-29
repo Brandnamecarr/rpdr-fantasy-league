@@ -140,6 +140,10 @@ export const createLeague = async (req: AuthRequest<CreateLeagueInput>, res: Res
             // Doc: League names are unique per franchise and season (#116).
             return res.status(409).json({ Error: `A league named ${leagueName} already exists for this season` });
         }
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'SEASON_NOT_FOUND') return res.status(400).json({ Error: `There is no ${franchise} season ${season}` });
+        if (code === 'USER_NOT_FOUND') return res.status(400).json({ Error: 'Every member must have an account' });
+        if (code === 'UNKNOWN_QUEEN') return res.status(400).json({ Error: "Every queen must be from this league's franchise and season" });
         logger.error('League.Controller.ts: Error creating league: ', {error: error});
         res.status(500).json({Error: 'Error creating league'});
     }

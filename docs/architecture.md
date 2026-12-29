@@ -21,6 +21,7 @@ src/
   types/domain-types.ts# internal shapes (token payload, workflows, logs)
   enums/enums.ts       # scoring point values, LogLevel
   util/{aws,credentials,email,logger,server}/  # S3, JWT/bcrypt, SMTP, logger, scheduler
+  util/relations/      # #117: names → IDs (resolve.ts) and rows → response shapes (views.ts)
 ```
 
 ## Request flow

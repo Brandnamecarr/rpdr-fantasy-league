@@ -14,7 +14,7 @@ npx jest -t "rescoreEpisode"               # tests whose name matches
 
 ## No database needed
 
-Tests never touch a real database. Each file mocks the Prisma client with only the models and methods its code calls:
+`npm test` never touches a real database (`src/__tests__/migration/` is left out). Each file mocks the Prisma client with only the models and methods its code calls:
 
 ```ts
 jest.mock('../db/prisma.client', () => ({
@@ -38,6 +38,18 @@ jest.mock('../util/logger/LoggerImpl', () => ({
 - **Raw SQL:** `$queryRaw` and `$executeRaw` receive the template's string parts as their first argument. Join them to assert on the SQL (see `multiInstanceJobs.test.ts`).
 - **Mutated arguments:** Prisma serializes its arguments when called, but a Jest mock keeps a reference. If the code changes an object after passing it, copy it in a `mockImplementation` (see `multiInstanceJobs.test.ts`).
 - A model the code calls but the mock lacks fails with `TypeError: tx.<model>.<method> is not a function`. Add the method to the mock.
+
+For rows in the #117 shape (IDs plus relation includes), build them with `src/__tests__/helpers/relationRows.ts` (`leagueRow`, `rosterRow`, `queenFindMany`, …) instead of writing them by hand.
+
+## Migration test (real Postgres)
+
+`src/__tests__/migration/realRelations.migration.test.ts` runs the #117 migration on a real database: it loads old-shape data (`fixture.sql`), migrates, checks every table, calls real services, and checks that a failing preflight or a late error changes nothing. It is not part of `npm test` or CI. Run it with a URL to any database on a server where you may create databases; it makes and drops its own:
+
+```bash
+MIGRATION_TEST_DATABASE_URL=postgresql://user@localhost:5432/postgres npm run test:migration
+```
+
+Without the variable, the suite is skipped.
 
 ## Testing routes
 
@@ -69,3 +81,5 @@ To check a route is admin-only without the full app, find it on the router and c
 | Point adjustments, the 0 floor and undo | `pointAdjustment.test.ts` |
 | Admin-only reads, members-only league reads, no emails on the Leaderboard (#169) | `objectLevelAuth.test.ts` |
 | Scheduler lease and workflow status in the database | `multiInstanceJobs.test.ts` |
+| Views and resolvers, `addBracket`, all-or-nothing restore (#117) | `realRelations.test.ts` |
+| The audit script matches the migration's preflight | `relationsAudit.test.ts` |

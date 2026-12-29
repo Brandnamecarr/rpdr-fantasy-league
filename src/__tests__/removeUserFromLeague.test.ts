@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { League } from '@prisma/client';
+import { FlatLeague, leagueRow } from './helpers/relationRows';
 import prisma from '../db/prisma.client';
 import { removeUserFromLeague } from '../controllers/leagueOps.controller';
 import { AuthRequest, RemoveUserFromLeagueBody } from '../types/api-types';
@@ -8,8 +8,9 @@ jest.mock('../db/prisma.client', () => ({
     __esModule: true,
     default: {
         $transaction: jest.fn(),
-        league: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-        roster: { deleteMany: jest.fn() },
+        league: { findFirst: jest.fn() },
+        leagueMember: { deleteMany: jest.fn() },
+        roster: { count: jest.fn() },
     },
 }));
 jest.mock('../util/logger/LoggerImpl', () => ({
@@ -19,13 +20,14 @@ jest.mock('../util/logger/LoggerImpl', () => ({
 
 const db = prisma as unknown as {
     $transaction: jest.Mock;
-    league: Record<'findFirst' | 'findUnique' | 'update', jest.Mock>;
-    roster: { deleteMany: jest.Mock };
+    league: { findFirst: jest.Mock };
+    leagueMember: { deleteMany: jest.Mock };
+    roster: { count: jest.Mock };
 };
 
 const OWNER = 'OWNER@X.COM';
 const MEMBER = 'MEMBER@X.COM';
-const league: League = {
+const league: FlatLeague = {
     id: 1, leagueName: 'Werk Room', franchise: 'USA', season: 19, owner: OWNER, users: [OWNER, MEMBER],
     maxPlayers: 8, createdAt: new Date(), maxQueensPerTeam: 3, queenSelectionMode: 'OPEN',
 };
@@ -52,10 +54,12 @@ let committed: boolean;
 beforeEach(() => {
     jest.resetAllMocks();
     committed = false;
-    db.league.findFirst.mockResolvedValue(league);
-    db.league.findUnique.mockResolvedValue({ users: league.users });
-    db.league.update.mockResolvedValue({});
-    db.roster.deleteMany.mockResolvedValue({ count: 1 });
+    db.league.findFirst.mockResolvedValue(leagueRow(league));
+    // Deleting the LeagueMember row matches only a member, and cascades to their roster (#117).
+    db.leagueMember.deleteMany.mockImplementation(async ({ where }: { where: { user: { email: string } } }) =>
+        ({ count: league.users.includes(where.user.email) ? 1 : 0 }));
+    db.roster.count.mockImplementation(async ({ where }: { where: { user: { email: string } } }) =>
+        (league.users.includes(where.user.email) ? 1 : 0));
     db.$transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
         const result = await fn(prisma);
         committed = true;
@@ -70,17 +74,15 @@ describe('POST /leagueOps/removeUserFromLeague', () => {
         expect(res.status).toHaveBeenCalledWith(200);
         expect(res.json).toHaveBeenCalledWith({ email: MEMBER, deletedRosters: 1 });
         expect(db.$transaction).toHaveBeenCalledTimes(1);
-        expect(db.league.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { users: [OWNER] } });
-        expect(db.roster.deleteMany).toHaveBeenCalledWith({ where: { leagueName: 'Werk Room', franchise: 'USA', season: 19, username: MEMBER } });
+        expect(db.leagueMember.deleteMany).toHaveBeenCalledWith({ where: { leagueId: 1, user: { email: MEMBER } } });
         expect(committed).toBe(true);
     });
 
-    it('rolls back when the roster delete fails, so the member list is not committed alone', async () => {
-        db.roster.deleteMany.mockRejectedValue(new Error('db down'));
+    it('rolls back when the delete fails', async () => {
+        db.leagueMember.deleteMany.mockRejectedValue(new Error('db down'));
         const res = await call(OWNER, MEMBER);
 
         expect(res.status).toHaveBeenCalledWith(500);
-        expect(db.league.update).toHaveBeenCalled();
         expect(committed).toBe(false);
     });
 
@@ -102,8 +104,8 @@ describe('POST /leagueOps/removeUserFromLeague', () => {
         const res = await call(OWNER, 'STRANGER@X.COM');
 
         expect(res.status).toHaveBeenCalledWith(404);
-        expect(db.league.update).not.toHaveBeenCalled();
-        expect(db.roster.deleteMany).not.toHaveBeenCalled();
+        // The delete matched no row, and the transaction rolled back.
+        expect(committed).toBe(false);
     });
 
     it('returns 404 when the league does not exist', async () => {

@@ -7,6 +7,11 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// Doc: #117: every table links by integer foreign keys. Requests and responses still use names and emails:
+// Doc: src/util/relations/resolve.ts turns them into IDs, and dto.ts maps relations back to the API shapes.
+// Doc: Two deliberate exceptions keep plain integers, because their rows outlive archiving: PointAdjustment.leagueId
+// Doc: and PointAdjustmentScore.rosterRecordId. History tables keep string snapshots (emails, names).
+
 model User {
   id          Int      @id @default(autoincrement())
   email       String   @unique
@@ -15,7 +20,14 @@ model User {
   isAdmin     Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  membership Membership?
+  membership         Membership?
+  ownedLeagues       League[]               @relation("LeagueOwner")
+  leagueMemberships  LeagueMember[]
+  rosters            Roster[]
+  joinRequests       LeagueJoinRequest[]
+  notifications      Notification[]
+  fanSurveyResponses FanSurveyData[]
+  finaleResponses    SeasonFinaleResponse[]
 }
 
 model Membership {
@@ -31,82 +43,89 @@ model Membership {
 }
 
 model League {
-  id               Int      @id @default(autoincrement())
-  // Doc: Unique per franchise and season, not globally (#116): see @@unique below.
-  leagueName       String
-  franchise        String @default("USA")
-  season           Int    @default(18)
-  owner            String
-  users            String[]
-  maxPlayers       Int
-  createdAt        DateTime @default(now())
-  maxQueensPerTeam Int      @default(3)
+  id                 Int                @id @default(autoincrement())
+  seasonId           Int
+  seasonRecord       ActiveSeasons      @relation(fields: [seasonId], references: [seasonId])
+  // Doc: Unique per season, not globally (#116): see @@unique below.
+  leagueName         String
+  ownerId            Int
+  ownerUser          User               @relation("LeagueOwner", fields: [ownerId], references: [id])
+  maxPlayers         Int
+  createdAt          DateTime           @default(now())
+  maxQueensPerTeam   Int                @default(3)
   queenSelectionMode QueenSelectionMode @default(OPEN)
 
-  @@unique([franchise, season, leagueName])
+  members      LeagueMember[]
+  rosters      Roster[]
+  joinRequests LeagueJoinRequest[]
+  invite       LeagueInvite?
+
+  @@unique([seasonId, leagueName])
+  @@index([ownerId])
 }
 
+// Doc: A league's members, the owner included (#117; was League.users[]). joinedAt keeps the join order.
+model LeagueMember {
+  leagueId Int
+  league   League   @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  userId   Int
+  user     User     @relation(fields: [userId], references: [id])
+  joinedAt DateTime @default(now())
+
+  roster Roster?
+
+  @@id([leagueId, userId])
+  @@index([userId])
+}
+
+// Doc: One team per member per league (#118). (leagueId, userId) references LeagueMember, so a roster always
+// Doc: belongs to a member of its league, and removing the member deletes the roster.
 model Roster {
-  recordId      Int      @id @default(autoincrement())
-  leagueName    String
-  username      String
+  recordId      Int          @id @default(autoincrement())
+  leagueId      Int
+  league        League       @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  userId        Int
+  user          User         @relation(fields: [userId], references: [id])
+  member        LeagueMember @relation(fields: [leagueId, userId], references: [leagueId, userId], onDelete: Cascade)
   teamName      String
-  franchise     String @default("USA")
-  season        Int @default(18)
-  queens        String[]
   currentPoints Int
   pointUpdates  Int[]
 
-  // Doc: One team per user per league (#118). Leagues are keyed by franchise+season+name (#116).
-  @@unique([franchise, season, leagueName, username])
+  queens        RosterQueen[]
+  episodeScores EpisodeRosterScore[]
+
+  @@unique([leagueId, userId])
+  @@index([userId])
 }
 
-model LeagueHistory {
-  id               Int      @id @default(autoincrement())
-  originalLeagueId Int      @unique
-  leagueName       String
-  franchise        String
-  season           Int
-  owner            String
-  users            String[]
-  maxPlayers       Int
-  maxQueensPerTeam Int
-  createdAt        DateTime
-  archivedAt       DateTime @default(now())
+// Doc: A queen on a roster (#117; was Roster.queens[]). position keeps the pick order.
+model RosterQueen {
+  rosterId Int
+  roster   Roster @relation(fields: [rosterId], references: [recordId], onDelete: Cascade)
+  queenId  Int
+  queen    Queen  @relation(fields: [queenId], references: [queenId])
+  position Int
 
-  @@index([franchise, season])
-}
-
-model RosterHistory {
-  recordId         Int      @id @default(autoincrement())
-  originalRecordId Int      @unique
-  leagueName       String
-  username         String
-  teamName         String
-  franchise        String
-  season           Int
-  queens           String[]
-  currentPoints    Int
-  pointUpdates     Int[]
-  archivedAt       DateTime @default(now())
-
-  @@index([franchise, season])
-  @@index([leagueName])
+  @@id([rosterId, queenId])
+  @@index([queenId])
 }
 
 model Notification {
-  notifId       Int              @id @default(autoincrement())
+  notifId       Int                @id @default(autoincrement())
+  // Doc: A sender label, not a relation: 'SERVER' or an email, shown as is.
   source        String
-  destination   String
-  resolved      Boolean          @default(false)
+  recipientId   Int
+  recipient     User               @relation(fields: [recipientId], references: [id])
+  resolved      Boolean            @default(false)
   content       String
-  type          NotificationType @default(GENERIC)
+  type          NotificationType   @default(GENERIC)
   joinRequestId Int?
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+  joinRequest   LeagueJoinRequest? @relation(fields: [joinRequestId], references: [id], onDelete: SetNull)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
-  @@index([destination])
-  @@index([destination, resolved])
+  @@index([recipientId])
+  @@index([recipientId, resolved])
 }
 
 enum NotificationType {
@@ -128,48 +147,75 @@ enum JoinRequestStatus {
 }
 
 model LeagueJoinRequest {
-  id         Int               @id @default(autoincrement())
-  leagueName String
-  franchise  String
-  season     Int
-  requester  String
-  teamName   String
-  queens     String[]
-  status     JoinRequestStatus @default(PENDING)
-  createdAt  DateTime          @default(now())
-  updatedAt  DateTime          @updatedAt
+  id            Int               @id @default(autoincrement())
+  leagueId      Int
+  league        League            @relation(fields: [leagueId], references: [id], onDelete: Cascade)
+  requesterId   Int
+  requesterUser User              @relation(fields: [requesterId], references: [id])
+  teamName      String
+  status        JoinRequestStatus @default(PENDING)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
 
-  @@index([leagueName, franchise, season])
-  @@index([requester])
+  queens        JoinRequestQueen[]
+  notifications Notification[]
+
+  @@index([leagueId])
+  @@index([requesterId])
+}
+
+// Doc: The queens a join request picked (#117; was LeagueJoinRequest.queens[]), in pick order.
+model JoinRequestQueen {
+  joinRequestId Int
+  joinRequest   LeagueJoinRequest @relation(fields: [joinRequestId], references: [id], onDelete: Cascade)
+  queenId       Int
+  queen         Queen             @relation(fields: [queenId], references: [queenId])
+  position      Int
+
+  @@id([joinRequestId, queenId])
 }
 
 // Doc: A league's one invite link (#172). Anyone signed in who has the code can join without approval, so only
-// Doc: the owner's routes return it. Resetting replaces the code. Deleted with the league or when its season is archived.
+// Doc: the owner's routes return it. Resetting replaces the code. Deleted with the league.
 model LeagueInvite {
   id        Int      @id @default(autoincrement())
   leagueId  Int      @unique
+  league    League   @relation(fields: [leagueId], references: [id], onDelete: Cascade)
   code      String   @unique
   createdAt DateTime @default(now())
 }
 
 // Doc: Points a league owner added or removed by hand for queens (#173). leagueId is League.id, which archiving
-// Doc: keeps as LeagueHistory.originalLeagueId, so adjustments stay readable after a season closes.
+// Doc: keeps as LeagueHistory.originalLeagueId, so adjustments stay readable after a season closes. That is why
+// Doc: leagueId is a plain column, not a relation: a foreign key would delete or block them at archiving (#117).
 // Doc: points is per queen. An undone adjustment keeps its row, with undoneAt set.
 model PointAdjustment {
   id        Int       @id @default(autoincrement())
   leagueId  Int
   reason    String
-  queens    String[]
   points    Int
   createdAt DateTime  @default(now())
   undoneAt  DateTime?
 
+  queens PointAdjustmentQueen[]
   scores PointAdjustmentScore[]
 
   @@index([leagueId])
 }
 
+// Doc: The queens one adjustment applies to (#117; was PointAdjustment.queens[]), in the order given.
+model PointAdjustmentQueen {
+  adjustmentId Int
+  adjustment   PointAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  queenId      Int
+  queen        Queen           @relation(fields: [queenId], references: [queenId])
+  position     Int
+
+  @@id([adjustmentId, queenId])
+}
+
 // Doc: What one adjustment did to one roster: the points applied after the 0 floor. Undo reverses exactly this (#173).
+// Doc: rosterRecordId is a plain column for the same reason as PointAdjustment.leagueId: it outlives archiving.
 model PointAdjustmentScore {
   id             Int             @id @default(autoincrement())
   adjustmentId   Int
@@ -180,13 +226,26 @@ model PointAdjustmentScore {
   @@unique([adjustmentId, rosterRecordId])
 }
 
+// Doc: A queen of one season. Names are unique within a season (#117), so the API's queen names resolve to one ID.
 model Queen {
-  queenId   Int         @id @default(autoincrement())
-  franchise String
-  season    Int
-  name      String
-  status    QueenStatus @default(ACTIVE)
-  location  String
+  queenId      Int           @id @default(autoincrement())
+  seasonId     Int
+  seasonRecord ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  name         String
+  status       QueenStatus   @default(ACTIVE)
+  location     String
+  // Doc: The queen's bracket in a bracket season (#117; was Bracket.queens[]). A queen is in at most one bracket.
+  bracketId    Int?
+  bracket      Bracket?      @relation(fields: [bracketId], references: [bracketId], onDelete: SetNull)
+
+  rosterPicks      RosterQueen[]
+  joinRequestPicks JoinRequestQueen[]
+  adjustments      PointAdjustmentQueen[]
+  episodeResults   EpisodeResultQueen[]
+  fanSurveyVotes   FanSurveyVote[]
+  finaleVotes      SeasonFinaleVote[]
+
+  @@unique([seasonId, name])
 }
 
 enum QueenStatus {
@@ -225,109 +284,229 @@ model ActiveSeasons {
   // Doc: Set when the finale poll is scored, by computeSeasonFinale or closeSeason (#122), so it is never scored twice.
   finaleScoredAt  DateTime?
 
+  queens               Queen[]
+  brackets             Bracket[]
+  leagues              League[]
+  fanSurveys           FanSurvey[]
+  finaleResponses      SeasonFinaleResponse[]
+  episodeResults       EpisodeResult[]
+  weeklySurveyResults  WeeklySurveyResult[]
+  leagueHistory        LeagueHistory[]
+  rosterHistory        RosterHistory[]
+  fanSurveyHistory     FanSurveyHistory[]
+  fanSurveyDataHistory FanSurveyDataHistory[]
+
   @@unique([franchise, season])
 }
 
 model Bracket {
-  bracketId   Int         @id @default(autoincrement())
-  franchise   String
-  season      Int
-  bracketName BracketName
-  queens      String[]
+  bracketId    Int           @id @default(autoincrement())
+  seasonId     Int
+  seasonRecord ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  bracketName  BracketName
 
-  @@unique([franchise, season, bracketName])
+  queens         Queen[]
+  episodeResults EpisodeResult[]
+
+  @@unique([seasonId, bracketName])
 }
 
 model FanSurvey {
-  id        Int             @id @default(autoincrement())
-  franchise String
-  season    Int
-  episode   Int
-  startDate DateTime
-  endDate   DateTime
-  computed  Boolean         @default(false)
+  id           Int           @id @default(autoincrement())
+  seasonId     Int
+  seasonRecord ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  episode      Int
+  startDate    DateTime
+  endDate      DateTime
+  computed     Boolean       @default(false)
   // Doc: Runway theme for the episode (e.g. "It's Giving Crowned Queen"), saved by LookFinder; null if unknown
-  runwayTheme String?
+  runwayTheme  String?
 
   responses FanSurveyData[]
 
-  @@unique([franchise, season, episode])
+  @@unique([seasonId, episode])
 }
 
 model FanSurveyData {
-  id              Int       @id @default(autoincrement())
-  surveyId        Int
-  survey          FanSurvey @relation(fields: [surveyId], references: [id])
-  submittedBy     String
-  franchise       String
-  season          Int
-  episode         Int
-  completedAt     DateTime  @default(now())
-  queenOfTheWeek  String
-  bottomOfTheWeek String
-  lipSyncWinner   String
-  bestDressed     String
-  worstDressed    String
-  // Null on responses submitted before #48 added these categories
-  iconicMoment    String?
-  cringeMoment    String?
+  id            Int       @id @default(autoincrement())
+  surveyId      Int
+  survey        FanSurvey @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  submittedById Int
+  submitter     User      @relation(fields: [submittedById], references: [id])
+  completedAt   DateTime  @default(now())
 
-  @@unique([surveyId, submittedBy])
+  votes FanSurveyVote[]
+
+  @@unique([surveyId, submittedById])
+}
+
+enum FanSurveyCategory {
+  QUEEN_OF_THE_WEEK
+  BOTTOM_OF_THE_WEEK
+  LIP_SYNC_WINNER
+  BEST_DRESSED
+  WORST_DRESSED
+  ICONIC_MOMENT
+  CRINGE_MOMENT
+}
+
+// Doc: One category's vote in a fan survey response (#117; were seven name columns). Responses from before #48
+// Doc: have no ICONIC_MOMENT or CRINGE_MOMENT vote.
+model FanSurveyVote {
+  responseId Int
+  response   FanSurveyData     @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  category   FanSurveyCategory
+  queenId    Int
+  queen      Queen             @relation(fields: [queenId], references: [queenId])
+
+  @@id([responseId, category])
+  @@index([queenId])
 }
 
 model EpisodeResult {
-  id            Int      @id @default(autoincrement())
-  franchise     String
-  season        Int
-  episode       Int
-  maxiWinner    String[]
-  topQueens     String[]
-  eliminated    String[]
-  lipSyncWinner String[]
-  isSnatchGame  Boolean  @default(false)
-  // Doc: The rest of weeklyUpdate's input, stored so an episode can be rescored (#148).
-  miniWinner    String[] @default([])
-  safeQueens    String[] @default([])
-  bottomQueens  String[] @default([])
-  bracketName   BracketName?
-  rescoredAt    DateTime?
-  createdAt     DateTime @default(now())
+  id           Int           @id @default(autoincrement())
+  seasonId     Int
+  seasonRecord ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  episode      Int
+  isSnatchGame Boolean       @default(false)
+  bracketId    Int?
+  bracket      Bracket?      @relation(fields: [bracketId], references: [bracketId])
+  rescoredAt   DateTime?
+  createdAt    DateTime      @default(now())
 
-  @@unique([franchise, season, episode])
+  // Doc: The episode's results (#117; were seven name arrays), stored so an episode can be rescored (#148).
+  queens       EpisodeResultQueen[]
+  rosterScores EpisodeRosterScore[]
+
+  @@unique([seasonId, episode])
+}
+
+enum EpisodeRole {
+  MAXI_WINNER
+  MINI_WINNER
+  TOP
+  SAFE
+  BOTTOM
+  LIP_SYNC_WINNER
+  ELIMINATED
+}
+
+// Doc: One queen's result in one role for an episode. position keeps the order the results were entered in.
+model EpisodeResultQueen {
+  episodeResultId Int
+  episodeResult   EpisodeResult @relation(fields: [episodeResultId], references: [id], onDelete: Cascade)
+  queenId         Int
+  queen           Queen         @relation(fields: [queenId], references: [queenId])
+  role            EpisodeRole
+  position        Int
+
+  @@id([episodeResultId, queenId, role])
+  @@index([queenId])
 }
 
 // Doc: What weeklyUpdate did to one roster for one episode (#148): the queens it scored, the points earned,
 // Doc: the points applied after the 0 floor, and which pointUpdates entry it pushed. POST /admin/rescoreEpisode
 // Doc: undoes exactly this before applying corrected results. Episodes scored before #148 have no rows and
-// Doc: can't be rescored. Rows are deleted when their season is archived.
+// Doc: can't be rescored. Rows go with their roster, so archiving a season deletes them.
+// Doc: queenIds is a ledger snapshot of the roster's queens at scoring time, not a relation (#117).
 model EpisodeRosterScore {
-  id             Int      @id @default(autoincrement())
-  franchise      String
-  season         Int
-  episode        Int
-  rosterRecordId Int
-  queens         String[]
-  earned         Int
-  applied        Int
-  pointIndex     Int
+  id              Int           @id @default(autoincrement())
+  episodeResultId Int
+  episodeResult   EpisodeResult @relation(fields: [episodeResultId], references: [id], onDelete: Cascade)
+  rosterRecordId  Int
+  roster          Roster        @relation(fields: [rosterRecordId], references: [recordId], onDelete: Cascade)
+  queenIds        Int[]
+  earned          Int
+  applied         Int
+  pointIndex      Int
 
-  @@unique([franchise, season, episode, rosterRecordId])
+  @@unique([episodeResultId, rosterRecordId])
+  @@index([rosterRecordId])
 }
 
 // Doc: One row per weeklySurvey bonus applied to an episode. Its unique key is what refuses a second
-// Doc: POST /leagueOps/weeklySurvey for the same franchise/season/episode (#147).
+// Doc: POST /leagueOps/weeklySurvey for the same season and episode (#147).
 model WeeklySurveyResult {
-  id        Int      @id @default(autoincrement())
-  franchise String
-  season    Int
-  episode   Int
-  appliedAt DateTime @default(now())
+  id           Int           @id @default(autoincrement())
+  seasonId     Int
+  seasonRecord ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  episode      Int
+  appliedAt    DateTime      @default(now())
 
-  @@unique([franchise, season, episode])
+  @@unique([seasonId, episode])
 }
 
-// Doc: Live status of one workflow run (#123), readable from any server instance. Replaces the old
-// Doc: in-memory map. steps is a JSON array of { name, status, result? }. Rows older than 7 days are pruned.
+model SeasonFinaleResponse {
+  id            Int           @id @default(autoincrement())
+  seasonId      Int
+  seasonRecord  ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  submittedById Int
+  submitter     User          @relation(fields: [submittedById], references: [id])
+  createdAt     DateTime      @default(now())
+
+  votes SeasonFinaleVote[]
+
+  @@unique([seasonId, submittedById])
+}
+
+enum SeasonFinaleCategory {
+  WINNER
+  RUNNER_UP
+  MISS_CONGENIALITY
+  BEST_DRESSED
+  FAN_FAVORITE
+  TRADE_OF_THE_SEASON
+  MOST_IMPROVED
+}
+
+// Doc: One category's vote in a season finale response (#117; were seven name columns).
+model SeasonFinaleVote {
+  responseId Int
+  response   SeasonFinaleResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  category   SeasonFinaleCategory
+  queenId    Int
+  queen      Queen                @relation(fields: [queenId], references: [queenId])
+
+  @@id([responseId, category])
+  @@index([queenId])
+}
+
+// Doc: History tables are snapshots written when a season is archived (#122, #120). They keep emails and queen
+// Doc: names as strings on purpose (#117): they record what was true then. Only the season is a relation.
+
+model LeagueHistory {
+  id               Int           @id @default(autoincrement())
+  originalLeagueId Int           @unique
+  leagueName       String
+  seasonId         Int
+  seasonRecord     ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  owner            String
+  users            String[]
+  maxPlayers       Int
+  maxQueensPerTeam Int
+  createdAt        DateTime
+  archivedAt       DateTime      @default(now())
+
+  @@index([seasonId])
+}
+
+model RosterHistory {
+  recordId         Int           @id @default(autoincrement())
+  originalRecordId Int           @unique
+  leagueName       String
+  username         String
+  teamName         String
+  seasonId         Int
+  seasonRecord     ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
+  queens           String[]
+  currentPoints    Int
+  pointUpdates     Int[]
+  archivedAt       DateTime      @default(now())
+
+  @@index([seasonId])
+  @@index([leagueName])
+}
+
 model WorkflowExecution {
   id            String    @id
   workflowName  String
@@ -355,28 +534,28 @@ model WorkflowExecutionResults {
 
 // Doc: Archived copy of a FanSurvey, written when its season is archived (#120).
 model FanSurveyHistory {
-  id               Int      @id @default(autoincrement())
+  id               Int           @id @default(autoincrement())
   originalSurveyId Int
-  franchise        String
-  season           Int
+  seasonId         Int
+  seasonRecord     ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
   episode          Int
   startDate        DateTime
   endDate          DateTime
   computed         Boolean
   runwayTheme      String?
-  archivedAt       DateTime @default(now())
+  archivedAt       DateTime      @default(now())
 
-  @@unique([franchise, season, episode])
+  @@unique([seasonId, episode])
 }
 
 // Doc: Archived copy of a FanSurveyData response, written when its season is archived (#120).
 model FanSurveyDataHistory {
-  id               Int      @id @default(autoincrement())
+  id               Int           @id @default(autoincrement())
   originalId       Int
   originalSurveyId Int
   submittedBy      String
-  franchise        String
-  season           Int
+  seasonId         Int
+  seasonRecord     ActiveSeasons @relation(fields: [seasonId], references: [seasonId])
   episode          Int
   completedAt      DateTime
   queenOfTheWeek   String
@@ -386,24 +565,7 @@ model FanSurveyDataHistory {
   worstDressed     String
   iconicMoment     String?
   cringeMoment     String?
-  archivedAt       DateTime @default(now())
+  archivedAt       DateTime      @default(now())
 
-  @@index([franchise, season])
-}
-
-model SeasonFinaleResponse {
-  id              Int      @id @default(autoincrement())
-  franchise       String
-  season          Int
-  submittedBy     String
-  winner          String
-  runnerUp        String
-  missCongeniality String
-  bestDressed     String
-  fanFavorite     String
-  tradeOfTheSeason String
-  mostImproved    String
-  createdAt       DateTime @default(now())
-
-  @@unique([franchise, season, submittedBy])
+  @@index([seasonId])
 }

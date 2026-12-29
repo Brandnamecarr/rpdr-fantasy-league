@@ -139,6 +139,10 @@ export const addBracket = async (req: Request, res: Response) => {
         if ((error as CaughtError)?.code === 'P2002') {
             return res.status(409).json({ Error: `Bracket ${bracketName} already exists for ${franchise} Season ${season}` });
         }
+        const code = error instanceof Error ? error.message : '';
+        if (code === 'SEASON_NOT_FOUND') return res.status(404).json({ Error: `There is no ${franchise} season ${season}` });
+        if (code === 'UNKNOWN_QUEEN') return res.status(400).json({ Error: 'Every queen must be from this franchise and season' });
+        if (code === 'QUEEN_IN_OTHER_BRACKET') return res.status(409).json({ Error: 'A queen can only be in one bracket' });
         logger.error('ActiveSeasons.Controller: addBracket() - error', {error});
         return res.status(500).json({ Error: 'Error adding bracket' });
     }

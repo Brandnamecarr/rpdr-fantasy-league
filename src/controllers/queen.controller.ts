@@ -127,6 +127,9 @@ export const addNewQueen = async (req: Request, res: Response) => {
         logger.info('Queen.Controller.ts: addNewQueen() - queen created successfully', {name, franchise, season});
         return res.status(201).json(response);
     } catch(error) {
+        if (error instanceof Error && error.message === 'SEASON_NOT_FOUND') {
+            return res.status(400).json({Error: `There is no ${franchise} season ${season}`});
+        }
         logger.error('Queen.Controller.ts: addNewQueen() - unexpected error', {name, franchise, season, error});
         res.status(500).json({Error: "Unable to insert queen into table"});
     }
@@ -153,6 +156,9 @@ export const addNewQueens = async (req: Request, res: Response) => {
         logger.info('Queen.Controller.ts: addNewQueens() - bulk insert complete', {inserted: response.count});
         res.status(201).json(response);
     } catch(error) {
+        if (error instanceof Error && error.message === 'SEASON_NOT_FOUND') {
+            return res.status(400).json({Error: 'Every queen must be for an existing franchise and season'});
+        }
         logger.error('Queen.Controller.ts: addNewQueens() - unexpected error', {count: queensData.length, error});
         res.status(500).json({Error: "Error inserting list of queens"});
     }

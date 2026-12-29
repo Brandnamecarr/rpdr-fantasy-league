@@ -26,6 +26,16 @@ export const TABLE_REGISTRY: Record<string, { fetchAll: () => Promise<Record<str
     seasonFinaleResponses:  { fetchAll: () => prisma.seasonFinaleResponse.findMany() },
     episodeResults:         { fetchAll: () => prisma.episodeResult.findMany() },
     weeklySurveyResults:    { fetchAll: () => prisma.weeklySurveyResult.findMany() },
+    leagueMembers:          { fetchAll: () => prisma.leagueMember.findMany() },
+    rosterQueens:           { fetchAll: () => prisma.rosterQueen.findMany() },
+    leagueJoinRequests:     { fetchAll: () => prisma.leagueJoinRequest.findMany() },
+    joinRequestQueens:      { fetchAll: () => prisma.joinRequestQueen.findMany() },
+    leagueInvites:          { fetchAll: () => prisma.leagueInvite.findMany({ select: { id: true, leagueId: true, createdAt: true } }) },
+    pointAdjustmentQueens:  { fetchAll: () => prisma.pointAdjustmentQueen.findMany() },
+    pointAdjustmentScores:  { fetchAll: () => prisma.pointAdjustmentScore.findMany() },
+    fanSurveyVotes:         { fetchAll: () => prisma.fanSurveyVote.findMany() },
+    seasonFinaleVotes:      { fetchAll: () => prisma.seasonFinaleVote.findMany() },
+    episodeResultQueens:    { fetchAll: () => prisma.episodeResultQueen.findMany() },
     workflowExecutionResults: { fetchAll: () => prisma.workflowExecutionResults.findMany() },
     workflowExecutions:     { fetchAll: () => prisma.workflowExecution.findMany() },
     episodeRosterScores:    { fetchAll: () => prisma.episodeRosterScore.findMany() },
@@ -57,10 +67,10 @@ interface DumpTableEntry<K extends keyof DatabaseDumpTables, M extends Prisma.Mo
     // Null for a table whose primary key isn't an autoincrement column (no sequence to reset).
     idColumn: string | null;
     fetchAll: () => Promise<DatabaseDumpTables[K]['records']>;
-    wipe: () => Prisma.PrismaPromise<Prisma.BatchPayload>;
+    wipe: (db: Prisma.TransactionClient) => Promise<Prisma.BatchPayload>;
     // Inserts this table's records from a restore payload. A missing key restores the table empty.
     // Returns the number of records inserted.
-    restore: (tables: Partial<DatabaseDumpTables>, ctx: RestoreContext) => Promise<number>;
+    restore: (tables: Partial<DatabaseDumpTables>, ctx: RestoreContext, db: Prisma.TransactionClient) => Promise<number>;
 }
 
 // Doc: Builds a DUMP_TABLES entry. Typing insert() against the table's own record type here keeps
@@ -70,28 +80,28 @@ const dumpTable = <K extends keyof DatabaseDumpTables, M extends Prisma.ModelNam
     model: M;
     idColumn: string | null;
     fetchAll: () => Promise<DatabaseDumpTables[K]['records']>;
-    wipe: () => Prisma.PrismaPromise<Prisma.BatchPayload>;
-    insert: (records: DatabaseDumpTables[K]['records'], ctx: RestoreContext) => Promise<unknown>;
+    wipe: (db: Prisma.TransactionClient) => Promise<Prisma.BatchPayload>;
+    insert: (records: DatabaseDumpTables[K]['records'], ctx: RestoreContext, db: Prisma.TransactionClient) => Promise<unknown>;
 }): DumpTableEntry<K, M> => ({
     key: spec.key,
     model: spec.model,
     idColumn: spec.idColumn,
     fetchAll: spec.fetchAll,
     wipe: spec.wipe,
-    restore: async (tables, ctx) => {
+    restore: async (tables, ctx, db) => {
         const table = tables[spec.key];
         const records = table?.records ?? [];
         // Skip empty tables to avoid no-op createMany calls.
         if (records.length === 0) return 0;
-        await spec.insert(records, ctx);
+        await spec.insert(records, ctx, db);
         return records.length;
     },
 });
 
 // Doc: Every Prisma model, in foreign-key order: parents before children. This one list drives the
 // Doc: dump, the restore's wipe (reverse order), its inserts (this order) and the sequence resets,
-// Doc: so they can't diverge. Real FKs: Membership.userId -> User.id, FanSurveyData.surveyId ->
-// Doc: FanSurvey.id, PointAdjustmentScore.adjustmentId -> PointAdjustment.id; Notification.joinRequestId points at LeagueJoinRequest without an FK.
+// Doc: so they can't diverge. Since #117 the tables are linked by real foreign keys (see docs/data-model.md),
+// Doc: so the order matters: a child inserted before its parent fails the restore.
 // Doc: When you add a model, add its entry here and its key to DatabaseDumpTables (api-types.ts);
 // Doc: the guard below fails the build until you do. A model with @@map needs its table name here.
 const DUMP_TABLES = [
@@ -99,157 +109,199 @@ const DUMP_TABLES = [
         key: 'users', model: 'User', idColumn: 'id',
         // Password hashes are never dumped.
         fetchAll: async () => (await prisma.user.findMany()).map(({ password: _omit, ...rest }) => rest),
-        wipe: () => prisma.user.deleteMany(),
+        wipe: (db) => db.user.deleteMany(),
         // Restored users get a placeholder password, since the dump has no hashes.
-        insert: (records, ctx) => prisma.user.createMany({
+        insert: (records, ctx, db) => db.user.createMany({
             data: records.map((u) => ({ ...u, password: ctx.placeholderPassword })),
         }),
     }),
     dumpTable({
         key: 'memberships', model: 'Membership', idColumn: 'id',
         fetchAll: () => prisma.membership.findMany(),
-        wipe: () => prisma.membership.deleteMany(),
-        insert: (records) => prisma.membership.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'leagues', model: 'League', idColumn: 'id',
-        fetchAll: () => prisma.league.findMany(),
-        wipe: () => prisma.league.deleteMany(),
-        insert: (records) => prisma.league.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'rosters', model: 'Roster', idColumn: 'recordId',
-        fetchAll: () => prisma.roster.findMany(),
-        wipe: () => prisma.roster.deleteMany(),
-        insert: (records) => prisma.roster.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'leagueJoinRequests', model: 'LeagueJoinRequest', idColumn: 'id',
-        fetchAll: () => prisma.leagueJoinRequest.findMany(),
-        wipe: () => prisma.leagueJoinRequest.deleteMany(),
-        insert: (records) => prisma.leagueJoinRequest.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'leagueInvites', model: 'LeagueInvite', idColumn: 'id',
-        fetchAll: () => prisma.leagueInvite.findMany(),
-        wipe: () => prisma.leagueInvite.deleteMany(),
-        insert: (records) => prisma.leagueInvite.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'pointAdjustments', model: 'PointAdjustment', idColumn: 'id',
-        fetchAll: () => prisma.pointAdjustment.findMany(),
-        wipe: () => prisma.pointAdjustment.deleteMany(),
-        insert: (records) => prisma.pointAdjustment.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'pointAdjustmentScores', model: 'PointAdjustmentScore', idColumn: 'id',
-        fetchAll: () => prisma.pointAdjustmentScore.findMany(),
-        wipe: () => prisma.pointAdjustmentScore.deleteMany(),
-        insert: (records) => prisma.pointAdjustmentScore.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'leagueHistory', model: 'LeagueHistory', idColumn: 'id',
-        fetchAll: () => prisma.leagueHistory.findMany(),
-        wipe: () => prisma.leagueHistory.deleteMany(),
-        insert: (records) => prisma.leagueHistory.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'rosterHistory', model: 'RosterHistory', idColumn: 'recordId',
-        fetchAll: () => prisma.rosterHistory.findMany(),
-        wipe: () => prisma.rosterHistory.deleteMany(),
-        insert: (records) => prisma.rosterHistory.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'notifications', model: 'Notification', idColumn: 'notifId',
-        fetchAll: () => prisma.notification.findMany(),
-        wipe: () => prisma.notification.deleteMany(),
-        insert: (records) => prisma.notification.createMany({ data: records }),
-    }),
-    dumpTable({
-        key: 'queens', model: 'Queen', idColumn: 'queenId',
-        fetchAll: () => prisma.queen.findMany(),
-        wipe: () => prisma.queen.deleteMany(),
-        insert: (records) => prisma.queen.createMany({ data: records }),
+        wipe: (db) => db.membership.deleteMany(),
+        insert: (records, _ctx, db) => db.membership.createMany({ data: records }),
     }),
     dumpTable({
         key: 'activeSeasons', model: 'ActiveSeasons', idColumn: 'seasonId',
         fetchAll: () => prisma.activeSeasons.findMany(),
-        wipe: () => prisma.activeSeasons.deleteMany(),
-        insert: (records) => prisma.activeSeasons.createMany({ data: records }),
+        wipe: (db) => db.activeSeasons.deleteMany(),
+        insert: (records, _ctx, db) => db.activeSeasons.createMany({ data: records }),
     }),
     dumpTable({
         key: 'brackets', model: 'Bracket', idColumn: 'bracketId',
         fetchAll: () => prisma.bracket.findMany(),
-        wipe: () => prisma.bracket.deleteMany(),
-        insert: (records) => prisma.bracket.createMany({ data: records }),
+        wipe: (db) => db.bracket.deleteMany(),
+        insert: (records, _ctx, db) => db.bracket.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'queens', model: 'Queen', idColumn: 'queenId',
+        fetchAll: () => prisma.queen.findMany(),
+        wipe: (db) => db.queen.deleteMany(),
+        insert: (records, _ctx, db) => db.queen.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagues', model: 'League', idColumn: 'id',
+        fetchAll: () => prisma.league.findMany(),
+        wipe: (db) => db.league.deleteMany(),
+        insert: (records, _ctx, db) => db.league.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueMembers', model: 'LeagueMember', idColumn: null,
+        fetchAll: () => prisma.leagueMember.findMany(),
+        wipe: (db) => db.leagueMember.deleteMany(),
+        insert: (records, _ctx, db) => db.leagueMember.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'rosters', model: 'Roster', idColumn: 'recordId',
+        fetchAll: () => prisma.roster.findMany(),
+        wipe: (db) => db.roster.deleteMany(),
+        insert: (records, _ctx, db) => db.roster.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'rosterQueens', model: 'RosterQueen', idColumn: null,
+        fetchAll: () => prisma.rosterQueen.findMany(),
+        wipe: (db) => db.rosterQueen.deleteMany(),
+        insert: (records, _ctx, db) => db.rosterQueen.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueJoinRequests', model: 'LeagueJoinRequest', idColumn: 'id',
+        fetchAll: () => prisma.leagueJoinRequest.findMany(),
+        wipe: (db) => db.leagueJoinRequest.deleteMany(),
+        insert: (records, _ctx, db) => db.leagueJoinRequest.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'joinRequestQueens', model: 'JoinRequestQueen', idColumn: null,
+        fetchAll: () => prisma.joinRequestQueen.findMany(),
+        wipe: (db) => db.joinRequestQueen.deleteMany(),
+        insert: (records, _ctx, db) => db.joinRequestQueen.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueInvites', model: 'LeagueInvite', idColumn: 'id',
+        fetchAll: () => prisma.leagueInvite.findMany(),
+        wipe: (db) => db.leagueInvite.deleteMany(),
+        insert: (records, _ctx, db) => db.leagueInvite.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'notifications', model: 'Notification', idColumn: 'notifId',
+        fetchAll: () => prisma.notification.findMany(),
+        wipe: (db) => db.notification.deleteMany(),
+        insert: (records, _ctx, db) => db.notification.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'pointAdjustments', model: 'PointAdjustment', idColumn: 'id',
+        fetchAll: () => prisma.pointAdjustment.findMany(),
+        wipe: (db) => db.pointAdjustment.deleteMany(),
+        insert: (records, _ctx, db) => db.pointAdjustment.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'pointAdjustmentQueens', model: 'PointAdjustmentQueen', idColumn: null,
+        fetchAll: () => prisma.pointAdjustmentQueen.findMany(),
+        wipe: (db) => db.pointAdjustmentQueen.deleteMany(),
+        insert: (records, _ctx, db) => db.pointAdjustmentQueen.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'pointAdjustmentScores', model: 'PointAdjustmentScore', idColumn: 'id',
+        fetchAll: () => prisma.pointAdjustmentScore.findMany(),
+        wipe: (db) => db.pointAdjustmentScore.deleteMany(),
+        insert: (records, _ctx, db) => db.pointAdjustmentScore.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'leagueHistory', model: 'LeagueHistory', idColumn: 'id',
+        fetchAll: () => prisma.leagueHistory.findMany(),
+        wipe: (db) => db.leagueHistory.deleteMany(),
+        insert: (records, _ctx, db) => db.leagueHistory.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'rosterHistory', model: 'RosterHistory', idColumn: 'recordId',
+        fetchAll: () => prisma.rosterHistory.findMany(),
+        wipe: (db) => db.rosterHistory.deleteMany(),
+        insert: (records, _ctx, db) => db.rosterHistory.createMany({ data: records }),
     }),
     dumpTable({
         key: 'fanSurveys', model: 'FanSurvey', idColumn: 'id',
         fetchAll: () => prisma.fanSurvey.findMany(),
-        wipe: () => prisma.fanSurvey.deleteMany(),
-        insert: (records) => prisma.fanSurvey.createMany({ data: records }),
+        wipe: (db) => db.fanSurvey.deleteMany(),
+        insert: (records, _ctx, db) => db.fanSurvey.createMany({ data: records }),
     }),
     dumpTable({
         key: 'fanSurveyData', model: 'FanSurveyData', idColumn: 'id',
         fetchAll: () => prisma.fanSurveyData.findMany(),
-        wipe: () => prisma.fanSurveyData.deleteMany(),
-        insert: (records) => prisma.fanSurveyData.createMany({ data: records }),
+        wipe: (db) => db.fanSurveyData.deleteMany(),
+        insert: (records, _ctx, db) => db.fanSurveyData.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'fanSurveyVotes', model: 'FanSurveyVote', idColumn: null,
+        fetchAll: () => prisma.fanSurveyVote.findMany(),
+        wipe: (db) => db.fanSurveyVote.deleteMany(),
+        insert: (records, _ctx, db) => db.fanSurveyVote.createMany({ data: records }),
     }),
     dumpTable({
         key: 'seasonFinaleResponses', model: 'SeasonFinaleResponse', idColumn: 'id',
         fetchAll: () => prisma.seasonFinaleResponse.findMany(),
-        wipe: () => prisma.seasonFinaleResponse.deleteMany(),
-        insert: (records) => prisma.seasonFinaleResponse.createMany({ data: records }),
+        wipe: (db) => db.seasonFinaleResponse.deleteMany(),
+        insert: (records, _ctx, db) => db.seasonFinaleResponse.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'seasonFinaleVotes', model: 'SeasonFinaleVote', idColumn: null,
+        fetchAll: () => prisma.seasonFinaleVote.findMany(),
+        wipe: (db) => db.seasonFinaleVote.deleteMany(),
+        insert: (records, _ctx, db) => db.seasonFinaleVote.createMany({ data: records }),
     }),
     dumpTable({
         key: 'episodeResults', model: 'EpisodeResult', idColumn: 'id',
         fetchAll: () => prisma.episodeResult.findMany(),
-        wipe: () => prisma.episodeResult.deleteMany(),
-        insert: (records) => prisma.episodeResult.createMany({ data: records }),
+        wipe: (db) => db.episodeResult.deleteMany(),
+        insert: (records, _ctx, db) => db.episodeResult.createMany({ data: records }),
+    }),
+    dumpTable({
+        key: 'episodeResultQueens', model: 'EpisodeResultQueen', idColumn: null,
+        fetchAll: () => prisma.episodeResultQueen.findMany(),
+        wipe: (db) => db.episodeResultQueen.deleteMany(),
+        insert: (records, _ctx, db) => db.episodeResultQueen.createMany({ data: records }),
     }),
     dumpTable({
         key: 'episodeRosterScores', model: 'EpisodeRosterScore', idColumn: 'id',
         fetchAll: () => prisma.episodeRosterScore.findMany(),
-        wipe: () => prisma.episodeRosterScore.deleteMany(),
-        insert: (records) => prisma.episodeRosterScore.createMany({ data: records }),
+        wipe: (db) => db.episodeRosterScore.deleteMany(),
+        insert: (records, _ctx, db) => db.episodeRosterScore.createMany({ data: records }),
     }),
     dumpTable({
         key: 'fanSurveyHistory', model: 'FanSurveyHistory', idColumn: 'id',
         fetchAll: () => prisma.fanSurveyHistory.findMany(),
-        wipe: () => prisma.fanSurveyHistory.deleteMany(),
-        insert: (records) => prisma.fanSurveyHistory.createMany({ data: records }),
+        wipe: (db) => db.fanSurveyHistory.deleteMany(),
+        insert: (records, _ctx, db) => db.fanSurveyHistory.createMany({ data: records }),
     }),
     dumpTable({
         key: 'fanSurveyDataHistory', model: 'FanSurveyDataHistory', idColumn: 'id',
         fetchAll: () => prisma.fanSurveyDataHistory.findMany(),
-        wipe: () => prisma.fanSurveyDataHistory.deleteMany(),
-        insert: (records) => prisma.fanSurveyDataHistory.createMany({ data: records }),
+        wipe: (db) => db.fanSurveyDataHistory.deleteMany(),
+        insert: (records, _ctx, db) => db.fanSurveyDataHistory.createMany({ data: records }),
     }),
     dumpTable({
         key: 'weeklySurveyResults', model: 'WeeklySurveyResult', idColumn: 'id',
         fetchAll: () => prisma.weeklySurveyResult.findMany(),
-        wipe: () => prisma.weeklySurveyResult.deleteMany(),
-        insert: (records) => prisma.weeklySurveyResult.createMany({ data: records }),
+        wipe: (db) => db.weeklySurveyResult.deleteMany(),
+        insert: (records, _ctx, db) => db.weeklySurveyResult.createMany({ data: records }),
     }),
     dumpTable({
         key: 'workflowExecutionResults', model: 'WorkflowExecutionResults', idColumn: 'id',
         fetchAll: () => prisma.workflowExecutionResults.findMany(),
-        wipe: () => prisma.workflowExecutionResults.deleteMany(),
-        insert: (records) => prisma.workflowExecutionResults.createMany({ data: records }),
+        wipe: (db) => db.workflowExecutionResults.deleteMany(),
+        insert: (records, _ctx, db) => db.workflowExecutionResults.createMany({ data: records }),
     }),
     dumpTable({
         key: 'workflowExecutions', model: 'WorkflowExecution', idColumn: null,
         fetchAll: () => prisma.workflowExecution.findMany(),
-        wipe: () => prisma.workflowExecution.deleteMany(),
-        insert: (records) => prisma.workflowExecution.createMany({
+        wipe: (db) => db.workflowExecution.deleteMany(),
+        insert: (records, _ctx, db) => db.workflowExecution.createMany({
             data: records.map((r) => ({ ...r, steps: r.steps as Prisma.InputJsonValue })),
         }),
     }),
     dumpTable({
         key: 'jobLeases', model: 'JobLease', idColumn: null,
         fetchAll: () => prisma.jobLease.findMany(),
-        wipe: () => prisma.jobLease.deleteMany(),
-        insert: (records) => prisma.jobLease.createMany({ data: records }),
+        wipe: (db) => db.jobLease.deleteMany(),
+        insert: (records, _ctx, db) => db.jobLease.createMany({ data: records }),
     }),
 ] as const;
 
@@ -285,34 +337,42 @@ export const buildDatabaseDump = async (): Promise<DatabaseDump> => {
     };
 };
 
+// Doc: How long a restore may take. The whole restore is one transaction, so a large dump needs far more than
+// Doc: Prisma's 5s default.
+const RESTORE_TX_OPTIONS = { timeout: 5 * 60_000, maxWait: 30_000 };
+
 // Doc: Wipes every table and re-inserts records from a dump's `tables` object (the shape returned by
 // Doc: buildDatabaseDump()). Covers every Prisma model, in DUMP_TABLES's foreign-key order: the wipe
-// Doc: runs children first, the inserts parents first. A table missing from `tables` is restored
-// Doc: empty, so restoring a backup taken before Membership, LeagueJoinRequest and
-// Doc: WorkflowExecutionResults were added to dumps empties those three tables. Users are restored
-// Doc: with a placeholder password ('RESTORE_PLACEHOLDER') since hashes are never included in dumps.
+// Doc: runs children first, the inserts parents first. A table missing from `tables` is restored empty.
+// Doc: All or nothing (#117): the wipe, every insert and the sequence resets run in one transaction, so a dump
+// Doc: that breaks a foreign key or a unique key leaves the database exactly as it was. Dumps taken before
+// Doc: #117 have the old string columns and fail this way; they can't be restored.
+// Doc: Users are restored with a placeholder password ('RESTORE_PLACEHOLDER') since hashes are never included in dumps.
 // Doc: Auto-increment sequences are reset afterward so new records don't collide with restored IDs.
 // Doc: Shared by POST /admin/dump and POST /admin/restoreFromBackup.
 export const restoreDatabaseFromDump = async (tables: RestoreDatabaseBody['tables']): Promise<void> => {
     // Placeholder hash for restored users — passwords were stripped from the dump.
     const ctx: RestoreContext = { placeholderPassword: await bcrypt.hash('RESTORE_PLACEHOLDER', 10) };
 
-    // Wipe every table first, children before parents, to respect FK constraints.
-    await prisma.$transaction([...DUMP_TABLES].reverse().map((t) => t.wipe()));
+    await prisma.$transaction(async (tx) => {
+        // Wipe every table first, children before parents, to respect FK constraints.
+        for (const t of [...DUMP_TABLES].reverse()) {
+            await t.wipe(tx);
+        }
+        logger.info('Admin.Service.ts: restoreDatabaseFromDump() - all tables wiped (uncommitted)');
 
-    logger.info('Admin.Service.ts: restoreDatabaseFromDump() - all tables wiped');
+        // Re-insert each table, parents before children.
+        for (const t of DUMP_TABLES) {
+            await t.restore(tables, ctx, tx);
+        }
 
-    // Re-insert each table, parents before children.
-    for (const t of DUMP_TABLES) {
-        await t.restore(tables, ctx);
-    }
-
-    // Reset auto-increment sequences so the next insert doesn't collide with restored IDs.
-    // Identifiers come only from the hardcoded DUMP_TABLES list, never from the request.
-    for (const t of DUMP_TABLES) {
-        if (!t.idColumn) continue;
-        await prisma.$executeRaw(Prisma.sql`SELECT setval(pg_get_serial_sequence(${`"${t.model}"`}, ${t.idColumn}), COALESCE((SELECT MAX(${Prisma.raw(`"${t.idColumn}"`)}) FROM ${Prisma.raw(`"${t.model}"`)}), 1))`);
-    }
+        // Reset auto-increment sequences so the next insert doesn't collide with restored IDs.
+        // Identifiers come only from the hardcoded DUMP_TABLES list, never from the request.
+        for (const t of DUMP_TABLES) {
+            if (!t.idColumn) continue;
+            await tx.$executeRaw(Prisma.sql`SELECT setval(pg_get_serial_sequence(${`"${t.model}"`}, ${t.idColumn}), COALESCE((SELECT MAX(${Prisma.raw(`"${t.idColumn}"`)}) FROM ${Prisma.raw(`"${t.model}"`)}), 1))`);
+        }
+    }, RESTORE_TX_OPTIONS);
 
     logger.info('Admin.Service.ts: restoreDatabaseFromDump() - restore complete');
 };

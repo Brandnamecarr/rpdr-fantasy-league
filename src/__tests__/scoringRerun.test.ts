@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { Roster } from '@prisma/client';
+import { FlatRoster, rosterRow, rosterUpdateFrom, queenFindMany, fanVotes, SEASON_ID, queenId } from './helpers/relationRows';
 import prisma from '../db/prisma.client';
 import * as leagueOpsController from '../controllers/leagueOps.controller';
 import { adminWeeklyUpdate } from '../controllers/admin.controller';
@@ -10,8 +10,9 @@ jest.mock('../db/prisma.client', () => ({
     default: {
         $transaction: jest.fn(),
         roster: { findMany: jest.fn(), update: jest.fn() },
-        queen: { updateMany: jest.fn() },
-        episodeResult: { findUnique: jest.fn(), create: jest.fn() },
+        queen: { updateMany: jest.fn(), findMany: jest.fn() },
+        activeSeasons: { findUnique: jest.fn() },
+        episodeResult: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), create: jest.fn() },
         episodeRosterScore: { create: jest.fn() },
         weeklySurveyResult: { create: jest.fn() },
         fanSurvey: { findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
@@ -29,8 +30,9 @@ type M = jest.Mock;
 const db = prisma as unknown as {
     $transaction: M;
     roster: Record<'findMany' | 'update', M>;
-    queen: { updateMany: M };
-    episodeResult: Record<'findUnique' | 'create', M>;
+    queen: Record<'updateMany' | 'findMany', M>;
+    activeSeasons: { findUnique: M };
+    episodeResult: Record<'findUnique' | 'findUniqueOrThrow' | 'create', M>;
     weeklySurveyResult: { create: M };
     episodeRosterScore: { create: M };
     fanSurvey: Record<'findUnique' | 'update' | 'updateMany', M>;
@@ -38,7 +40,7 @@ const db = prisma as unknown as {
     bracket: { findFirst: M };
 };
 
-const roster: Roster = {
+const roster: FlatRoster = {
     recordId: 7, leagueName: 'Werk Room', username: 'A@X.COM', teamName: 'Team A', franchise: 'USA', season: 19,
     queens: ['Shea', 'Bob'], currentPoints: 100, pointUpdates: [40, 60],
 };
@@ -62,8 +64,11 @@ beforeEach(() => {
     // Interactive transactions run their callback against the same mocked client.
     db.$transaction.mockImplementation(async (arg: unknown) =>
         typeof arg === 'function' ? (arg as (tx: unknown) => unknown)(db) : Promise.all(arg as unknown[]));
-    db.roster.findMany.mockResolvedValue([roster]);
-    db.roster.update.mockImplementation(async ({ where }: { where: { recordId: number } }) => ({ ...roster, recordId: where.recordId }));
+    db.roster.findMany.mockResolvedValue([rosterRow(roster)]);
+    db.roster.update.mockImplementation(rosterUpdateFrom([roster]));
+    db.activeSeasons.findUnique.mockResolvedValue({ seasonId: SEASON_ID });
+    db.queen.findMany.mockImplementation(queenFindMany);
+    db.episodeResult.findUniqueOrThrow.mockResolvedValue({ id: 30 });
     db.fanSurvey.updateMany.mockResolvedValue({ count: 1 });
 });
 
@@ -77,9 +82,15 @@ describe('weeklyUpdate rerun guard (#108)', () => {
         expect(result).toHaveLength(1);
         expect(db.$transaction).toHaveBeenCalledTimes(1);
         expect(typeof db.$transaction.mock.calls[0][0]).toBe('function');
-        expect(db.episodeResult.create).toHaveBeenCalledWith({ data: expect.objectContaining({ franchise: 'USA', season: 19, episode: 3 }) });
+        expect(db.episodeResult.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            seasonId: SEASON_ID, episode: 3,
+            queens: { create: [
+                { queenId: queenId('Shea'), role: 'MAXI_WINNER', position: 1 },
+                { queenId: queenId('Bob'), role: 'ELIMINATED', position: 1 },
+            ] },
+        }) });
         expect(db.roster.update).toHaveBeenCalledTimes(1);
-        expect(db.queen.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { franchise: 'USA', season: 19, name: { in: ['Bob'] } } }));
+        expect(db.queen.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { seasonId: SEASON_ID, name: { in: ['Bob'] } } }));
     });
 
     it('throws AlreadyAppliedError and writes nothing when the episode already has a result', async () => {
@@ -141,12 +152,12 @@ describe('weeklySurvey rerun guard (#147)', () => {
         const res = await call(surveyBody);
 
         expect(res.status).toHaveBeenCalledWith(201);
-        expect(db.weeklySurveyResult.create).toHaveBeenCalledWith({ data: { franchise: 'USA', season: 19, episode: 3 } });
+        expect(db.weeklySurveyResult.create).toHaveBeenCalledWith({ data: { seasonId: SEASON_ID, episode: 3 } });
         // GOOD_RUNWAY for Shea (20) is added to the last entry and to the total.
-        expect(db.roster.update).toHaveBeenCalledWith({
+        expect(db.roster.update).toHaveBeenCalledWith(expect.objectContaining({
             where: { recordId: 7 },
             data: { currentPoints: { set: 120 }, pointUpdates: { set: [40, 80] } },
-        });
+        }));
     });
 
     it('returns 409 on a second call and leaves every roster unchanged', async () => {
@@ -168,7 +179,7 @@ describe('weeklySurvey rerun guard (#147)', () => {
 });
 
 describe('computeFanSurvey typed result (#121)', () => {
-    const vote = { queenOfTheWeek: 'Shea', bottomOfTheWeek: 'Bob', lipSyncWinner: 'Shea', bestDressed: 'Shea', worstDressed: 'Bob' };
+    const vote = { votes: fanVotes({ queenOfTheWeek: 'Shea', bottomOfTheWeek: 'Bob', lipSyncWinner: 'Shea', bestDressed: 'Shea', worstDressed: 'Bob' }) };
     const call = async () => {
         const res = mockRes();
         await leagueOpsController.computeFanSurvey({ body: { franchise: 'USA', season: 19, episode: 3 } } as unknown as Request<unknown, unknown, never>, res);

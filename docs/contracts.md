@@ -78,6 +78,15 @@ Before #159, `POST /league/createLeague`, `POST /leagueOps/addUserToLeague`, `re
 
 **League size (#158).** `POST /leagueOps/increaseLeagueSize` sets `maxPlayers` to any whole number from the current member count up, lower or higher than now. Below the member count returns 400 naming the count. The path keeps its old name because the iOS app calls it.
 
+**Real relations (#117).** The tables now join by ID (see [data-model.md](data-model.md)), but every response keeps its shape: emails, queen names, `franchise`/`season`, `leagueName`. What callers can notice:
+- **Unknown queens are refused with 400 `{ Error }`** (service code `UNKNOWN_QUEEN`) where they used to be stored: `weeklyUpdate` and `rescoreEpisode` (both routes), `submitFanSurvey`, `submitSeasonFinale`, `addUserToLeague`, `requestToJoinLeague`, `approveJoinRequest` and `createLeague`. (`assignQueens` and `createPointAdjustment` already refused them.)
+- `POST /league/createLeague` returns 400 for a season that doesn't exist or an email (owner or listed member) with no account.
+- `POST /queens/addNewQueen(s)` returns 400 for a season that doesn't exist.
+- `POST /activeSeason/addBracket` returns 404 for an unknown season, 400 for an unknown queen, and 409 `QUEEN_IN_OTHER_BRACKET` when a queen is already in another bracket of the season. `GET getBrackets` lists each bracket's queens in `queenId` order.
+- `POST /notifications/newNotification` to an email with no account creates nothing and returns null.
+- `GET /admin/tables` lists the new tables (`leagueMembers`, `rosterQueens`, `joinRequestQueens`, `pointAdjustmentQueens`, `fanSurveyVotes`, `seasonFinaleVotes`, `episodeResultQueens`) and `leagueInvites` without its code.
+- `GET /admin/dump` writes the new table set. `POST /admin/dump` and `POST /admin/restoreFromBackup` restore in one transaction, all or nothing, and refuse dumps made before #117.
+
 **Workflows (#127).** `GET /admin/workflows` returns `{ id, name, stepNames, requiresInput, inputFields }[]` from the backend registry. The web's Workflows tab builds its list from it. `GET /admin/workflows/status/:executionId` reads the `WorkflowExecution` table (#123), so it answers on any server instance; rows are kept for 7 days.
 
 Each route's request body is documented in a `// Doc:` comment above it in `routes/*.routes.ts`. Read those rather than copying them here.

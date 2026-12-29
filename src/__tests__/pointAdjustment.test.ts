@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import prisma from '../db/prisma.client';
 import * as controller from '../controllers/pointAdjustment.controller';
+import { leagueRow, rosterRow, queenRows, queenId, pickedNames } from './helpers/relationRows';
 
 // Doc: #173: owners adjust points for queens by hand, and can undo it.
 
@@ -27,12 +28,15 @@ const db = prisma as unknown as Record<string, Record<string, M>> & { $transacti
 const OWNER = 'OWNER@X.COM';
 const MEMBER = 'MEMBER@X.COM';
 const KEY = { leagueName: 'Werk Room', franchise: 'USA', season: 19 };
-const league = { id: 4, ...KEY, owner: OWNER, users: [OWNER, MEMBER] };
+const league = { id: 4, ...KEY, owner: OWNER, users: [OWNER, MEMBER], maxPlayers: 8 };
 const BODY = { leagueId: 4, reason: ' Cried ', queens: ['Shea', 'Bob'], points: 10 };
-const rosters = [
-    { recordId: 1, queens: ['Shea', 'Bob'], currentPoints: 100 },
-    { recordId: 2, queens: ['Bob', 'Naomi'], currentPoints: 5 },
-];
+const flat = (recordId: number, queens: string[], currentPoints: number) => ({
+    recordId, leagueId: 4, leagueName: 'Werk Room', username: `P${recordId}@X.COM`, teamName: 'T', franchise: 'USA', season: 19,
+    queens, currentPoints, pointUpdates: [],
+});
+const rosters = [flat(1, ['Shea', 'Bob'], 100), flat(2, ['Bob', 'Naomi'], 5)];
+// The cast of the season: Trixie isn't in it.
+const CAST = ['Shea', 'Bob', 'Naomi'];
 
 const call = async (handler: (req: never, res: Response) => unknown, email: string, body: unknown, query: unknown = {}) => {
     const res = {} as Response & { status: M; json: M };
@@ -46,20 +50,27 @@ const totals = () => db.roster.update.mock.calls.map(([a]) => [a.where.recordId,
 beforeEach(() => {
     jest.resetAllMocks();
     db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
-    db.league.findUnique.mockResolvedValue(league);
-    db.queen.findMany.mockResolvedValue([{ name: 'Shea' }, { name: 'Bob' }]);
-    db.roster.findMany.mockResolvedValue(rosters);
-    db.roster.update.mockImplementation(async ({ where, data }) => ({ recordId: where.recordId, currentPoints: data.currentPoints.set }));
-    db.pointAdjustment.create.mockImplementation(async ({ data }) => ({ id: 7, ...data }));
+    db.league.findUnique.mockResolvedValue(leagueRow(league));
+    db.queen.findMany.mockImplementation(async ({ where }) => queenRows(where.name.in.filter((n: string) => CAST.includes(n))));
+    db.roster.findMany.mockResolvedValue(rosters.map(rosterRow));
+    db.roster.update.mockImplementation(async ({ where, data }) =>
+        rosterRow({ ...rosters.find(r => r.recordId === where.recordId)!, currentPoints: data.currentPoints.set }));
+    db.pointAdjustment.create.mockImplementation(async ({ data }) => ({
+        id: 7, leagueId: data.leagueId, reason: data.reason, points: data.points, createdAt: new Date(), undoneAt: null,
+        scores: data.scores.create, queens: pickedNames(data).map(name => ({ queen: { name } })),
+    }));
 });
 
 describe('POST /leagueOps/createPointAdjustment', () => {
     it('gives each team the points once per listed queen, in this league only, without touching pointUpdates', async () => {
-        const { status } = await call(controller.createPointAdjustment, OWNER, BODY);
+        const { status, body } = await call(controller.createPointAdjustment, OWNER, BODY);
         expect(status).toBe(201);
         expect(totals()).toEqual([[1, { currentPoints: { set: 120 } }], [2, { currentPoints: { set: 15 } }]]);
-        expect(db.roster.findMany.mock.calls[0][0].where).toEqual({ ...KEY, queens: { hasSome: ['Shea', 'Bob'] } });
+        expect(db.roster.findMany.mock.calls[0][0].where).toEqual({ leagueId: 4, queens: { some: { queenId: { in: [queenId('Shea'), queenId('Bob')] } } } });
         expect(db.pointAdjustment.create.mock.calls[0][0].data).toMatchObject({ leagueId: 4, reason: 'Cried', points: 10 });
+        // The queens are stored as rows and returned as names, in the order given (#117).
+        expect(pickedNames(db.pointAdjustment.create.mock.calls[0][0].data)).toEqual(['Shea', 'Bob']);
+        expect(body.adjustment.queens).toEqual(['Shea', 'Bob']);
     });
 
     it('stops at 0 and stores what was really applied', async () => {
@@ -90,11 +101,11 @@ describe('POST /leagueOps/undoPointAdjustment', () => {
     beforeEach(() => {
         db.pointAdjustment.findUnique.mockResolvedValue({ id: 7, leagueId: 4 });
         db.pointAdjustment.updateMany.mockResolvedValue({ count: 1 });
-        db.pointAdjustment.findUniqueOrThrow.mockResolvedValue({ id: 7, scores: [{ rosterRecordId: 1, applied: 20 }, { rosterRecordId: 2, applied: -5 }] });
+        db.pointAdjustment.findUniqueOrThrow.mockResolvedValue({ id: 7, queens: [], scores: [{ rosterRecordId: 1, applied: 20 }, { rosterRecordId: 2, applied: -5 }] });
     });
 
     it('reverses exactly what was applied, never below 0', async () => {
-        db.roster.findMany.mockResolvedValue([{ ...rosters[0], currentPoints: 12 }, { ...rosters[1], currentPoints: 0 }]);
+        db.roster.findMany.mockResolvedValue([rosterRow({ ...rosters[0], currentPoints: 12 }), rosterRow({ ...rosters[1], currentPoints: 0 })]);
         expect((await call(controller.undoPointAdjustment, OWNER, { adjustmentId: 7 })).status).toBe(200);
         expect(totals()).toEqual([[1, { currentPoints: { set: 0 } }], [2, { currentPoints: { set: 5 } }]]);
     });
@@ -118,9 +129,9 @@ describe('GET /leagueOps/getPointAdjustments', () => {
 
     it('still works once the league is archived', async () => {
         db.league.findUnique.mockResolvedValue(null);
-        db.leagueHistory.findUnique.mockResolvedValue(league);
-        db.pointAdjustment.findMany.mockResolvedValue([{ id: 7 }]);
-        expect(await get(MEMBER)).toEqual({ status: 200, body: [{ id: 7 }] });
+        db.leagueHistory.findUnique.mockResolvedValue({ owner: OWNER, users: [OWNER, MEMBER] });
+        db.pointAdjustment.findMany.mockResolvedValue([{ id: 7, scores: [], queens: [{ queen: { name: 'Shea' } }] }]);
+        expect(await get(MEMBER)).toEqual({ status: 200, body: [{ id: 7, scores: [], queens: ['Shea'] }] });
         expect(db.leagueHistory.findUnique.mock.calls[0][0].where).toEqual({ originalLeagueId: 4 });
     });
 });
