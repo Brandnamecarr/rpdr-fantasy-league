@@ -52,10 +52,10 @@ Side effects:
 
 ### Fan survey (`computeFanSurvey`)
 
-This runs automatically: `surveyScheduler` checks every 10 minutes, and once on startup, for closed surveys that haven't been computed. In each category the plurality winner scores, and **ties all score**:
+This runs automatically, as a job (#111). Opening a survey creates its `SurveyJob`, due at the survey's `endDate`. `surveyScheduler` checks every 10 minutes, and once on startup, for due `WAITING` jobs, claims each one (`WAITING` → `RUNNING`) and records how it ended: `DONE`, `NO_RESPONSES`, or `FAILED` (no rosters, unknown bracket, or an error that failed 3 attempts; errors are retried after 10, then 20 minutes). A job left `RUNNING` for 15 minutes counts as a failed attempt. Admins see the jobs in the Workflows tab, and can Rerun a `FAILED` job, Cancel a `WAITING` one, or Close now (the survey stops taking votes and is scored on the next tick). In each category the plurality winner scores, and **ties all score**:
 Queen of the Week +10, Bottom of the Week -5, Lip Sync Winner +20, Best Dressed (Toot) +20, Worst Dressed (Boot) -5, Iconic Moment +15, Cringe Moment -5. Iconic and Cringe Moment were added in #48: responses from before then have them null, and an empty vote doesn't count.
 
-The `FanSurvey.computed` flag makes sure a survey is computed only once. A survey with no responses is skipped.
+The `FanSurvey.computed` flag makes sure a survey is computed only once, whatever calls it. A survey with no responses ends as `NO_RESPONSES` and isn't checked again unless it's reopened.
 
 ### Manual adjustments (league owner, #173)
 

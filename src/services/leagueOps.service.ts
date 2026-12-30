@@ -1029,16 +1029,33 @@ export const getLeaderboardRosters = async (franchise: string, season: number): 
 // Doc: Args: franchise, season, episode, startDate, endDate
 // Doc: Returns: The upserted FanSurvey record
 // Doc: runwayTheme is optional: when omitted, an existing row keeps its theme.
+// Doc: In the same transaction it schedules the survey's scoring job (#111) for endDate. Reopening an unscored
+// Doc: survey resets a WAITING, FAILED, NO_RESPONSES or CANCELLED job to WAITING with no attempts used; a
+// Doc: RUNNING or DONE job, or a survey that's already scored, is left alone.
 export const openFanSurvey = async (
     franchise: string, season: number, episode: number, startDate: Date, endDate: Date, runwayTheme?: string
 ) => {
     logger.info('LeagueOps.Service.ts: openFanSurvey() - opening survey', {franchise, season, episode, startDate, endDate, runwayTheme});
     const seasonId = await seasonIdFor(prisma, franchise, season);
-    return toFanSurvey(await prisma.fanSurvey.upsert({
-        where: { seasonId_episode: { seasonId, episode } },
-        create: { seasonId, episode, startDate, endDate, runwayTheme },
-        update: { startDate, endDate, ...(runwayTheme !== undefined && { runwayTheme }) },
-        include: fanSurveyInclude,
+    return toFanSurvey(await prisma.$transaction(async (tx) => {
+        const survey = await tx.fanSurvey.upsert({
+            where: { seasonId_episode: { seasonId, episode } },
+            create: { seasonId, episode, startDate, endDate, runwayTheme },
+            update: { startDate, endDate, ...(runwayTheme !== undefined && { runwayTheme }) },
+            include: fanSurveyInclude,
+        });
+        if (!survey.computed) {
+            await tx.surveyJob.upsert({
+                where: { surveyId: survey.id },
+                create: { surveyId: survey.id, status: 'WAITING', scheduledFor: endDate },
+                update: {},
+            });
+            await tx.surveyJob.updateMany({
+                where: { surveyId: survey.id, status: { notIn: ['RUNNING', 'DONE'] } },
+                data: { status: 'WAITING', scheduledFor: endDate, attempts: 0, startedAt: null, finishedAt: null, error: null },
+            });
+        }
+        return survey;
     }));
 };
 

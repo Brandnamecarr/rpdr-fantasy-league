@@ -323,8 +323,40 @@ model FanSurvey {
   runwayTheme  String?
 
   responses FanSurveyData[]
+  // Doc: The job that scores this survey when it closes (#111). Null for surveys scored before #111.
+  job       SurveyJob?
 
   @@unique([seasonId, episode])
+}
+
+// Doc: Where a survey's scoring job is (#111). WAITING until scheduledFor, then RUNNING, then one of the final
+// Doc: states. FAILED goes back to WAITING on an admin rerun; WAITING goes to CANCELLED on an admin cancel.
+enum SurveyJobStatus {
+  WAITING
+  RUNNING
+  DONE
+  NO_RESPONSES
+  FAILED
+  CANCELLED
+}
+
+// Doc: The scoring job for one weekly fan survey (#111). Created with the survey (scheduledFor = its endDate);
+// Doc: the scheduler runs it once due. Exactly-once scoring still comes from computeFanSurvey's own claim;
+// Doc: the job adds identity, status, retries (3 attempts) and the admin actions in the Workflows tab.
+model SurveyJob {
+  id           Int             @id @default(autoincrement())
+  surveyId     Int             @unique
+  survey       FanSurvey       @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  status       SurveyJobStatus @default(WAITING)
+  scheduledFor DateTime
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  attempts     Int             @default(0)
+  // Doc: What the last run did: { status (computeFanSurvey's result), rostersUpdated?, trigger: 'scheduler' | 'manual' }
+  result       Json?
+  error        String?
+
+  @@index([status, scheduledFor])
 }
 
 model FanSurveyData {

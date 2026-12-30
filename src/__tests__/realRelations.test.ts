@@ -18,7 +18,7 @@ jest.mock('../db/prisma.client', () => {
         'leagueJoinRequest', 'joinRequestQueen', 'leagueInvite', 'notification', 'pointAdjustment', 'pointAdjustmentQueen',
         'pointAdjustmentScore', 'leagueHistory', 'rosterHistory', 'fanSurvey', 'fanSurveyData', 'fanSurveyVote',
         'seasonFinaleResponse', 'seasonFinaleVote', 'episodeResult', 'episodeResultQueen', 'episodeRosterScore',
-        'fanSurveyHistory', 'fanSurveyDataHistory', 'weeklySurveyResult', 'workflowExecutionResults', 'workflowExecution', 'jobLease',
+        'fanSurveyHistory', 'fanSurveyDataHistory', 'weeklySurveyResult', 'workflowExecutionResults', 'workflowExecution', 'jobLease', 'surveyJob',
     ];
     return {
         __esModule: true,

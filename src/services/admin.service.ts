@@ -236,6 +236,14 @@ const DUMP_TABLES = [
         insert: (records, _ctx, db) => db.fanSurveyVote.createMany({ data: records }),
     }),
     dumpTable({
+        key: 'surveyJobs', model: 'SurveyJob', idColumn: 'id',
+        fetchAll: () => prisma.surveyJob.findMany(),
+        wipe: (db) => db.surveyJob.deleteMany(),
+        insert: (records, _ctx, db) => db.surveyJob.createMany({
+            data: records.map((r) => ({ ...r, result: r.result === null ? Prisma.DbNull : r.result as Prisma.InputJsonValue })),
+        }),
+    }),
+    dumpTable({
         key: 'seasonFinaleResponses', model: 'SeasonFinaleResponse', idColumn: 'id',
         fetchAll: () => prisma.seasonFinaleResponse.findMany(),
         wipe: (db) => db.seasonFinaleResponse.deleteMany(),
