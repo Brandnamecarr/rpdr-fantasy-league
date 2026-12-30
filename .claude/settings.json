@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/implement-issue/scripts/guard.cjs\""
+            "command": "node \"$HOME/.claude/skills/implement-issue/scripts/guard.cjs\" --always"
           }
         ]
       }

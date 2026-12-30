@@ -1,0 +1,37 @@
+{
+  "owner": "Brandnamecarr",
+  "readyLabel": "ready-for-dev",
+  "ownerOnlyLabels": ["ready-for-dev", "skip-issue-check"],
+  "trustedCommenters": ["github-actions[bot]"],
+  "commitTrailer": "Pipeline-Run: implement-issue",
+  "coAuthor": "Co-Authored-By: Claude <noreply@anthropic.com>",
+  "worktreeRoot": "../.worktrees",
+  "aiRoot": "../AI",
+  "limits": { "designRounds": 2, "verifyLoops": 3, "designChars": 8000, "planChars": 12000, "maxDiffLines": 2000 },
+  "backlog": { "issueTimeoutMinutes": 45, "maxBudgetUsdPerIssue": 25 },
+  "repos": {
+    "rpdr-fantasy-league": {
+      "short": "league",
+      "sibling": "../rpdr-fantasy-web",
+      "setup": ["npm ci", "npx prisma generate"],
+      "checks": [
+        { "name": "build", "cmd": "npm run build" },
+        { "name": "test", "cmd": "npx jest --json --outputFile={out}", "report": "jest", "requiresDir": "src/__tests__" }
+      ],
+      "testFilePattern": "\\.test\\.ts$",
+      "strict": true
+    },
+    "rpdr-fantasy-web": {
+      "short": "web",
+      "sibling": "../rpdr-fantasy-league",
+      "setup": ["npm ci"],
+      "checks": [
+        { "name": "build", "cmd": "npm run build" },
+        { "name": "lint", "cmd": "npx eslint . -f json -o {out}", "report": "eslint" },
+        { "name": "test", "cmd": "npx vitest run --reporter=json --outputFile={out}", "report": "jest" }
+      ],
+      "testFilePattern": "\\.test\\.tsx?$",
+      "strict": false
+    }
+  }
+}

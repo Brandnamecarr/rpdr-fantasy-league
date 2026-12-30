@@ -1,11 +1,11 @@
-# Risk rules for /implement-issue
+# Risk rules
 
 When a design, or the final diff, matches any rule below, the pipeline doesn't stop. It lists every match in the PR's `## Risk` section, so the owner knows where to look when reviewing the PR.
 
 The owner can edit this file at any time.
 - **Paths:** `- <repo>: <glob>`. `**` matches across folders, and `*` matches within one folder. `risk-check.cjs` checks these mechanically against the design's `## Files` list and the actual diff.
 - **Judgment:** plain sentences the `design-reviewer` agent applies, for changes that no path rule catches.
-- Each `## ` heading is one rule. Keep this file identical in `rpdr-fantasy-league` and `rpdr-fantasy-web`.
+- Each `## ` heading is one rule. Keep this file identical in `rpdr-fantasy-league` and `rpdr-fantasy-web` (both `.claude/risk-rules.md`).
 
 ## API contract
 Changes here must be mirrored across repos (see `docs/contracts.md` in league).
