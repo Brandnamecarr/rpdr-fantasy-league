@@ -1,6 +1,6 @@
 # Gotchas
 
-> Sharp edges you can't see from any one file. Each is current as of `main` @ `6237704`. When you fix one, delete its entry.
+> Sharp edges you can't see from any one file. When you fix one, delete its entry.
 
 ## Identity & auth
 

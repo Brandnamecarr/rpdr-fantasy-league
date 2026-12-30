@@ -115,38 +115,21 @@ AI agents (Claude Code and others) follow everything above. Specifically:
 
 When asked to work on something that has no ready issue, an agent says so and offers to help refine the issue instead.
 
-### The /implement-issue pipeline
+### The pipeline: /plan-task, /implement-issue, /work-backlog
 
-In `rpdr-fantasy-league` and `rpdr-fantasy-web`, run `/implement-issue <N>` in Claude Code to take a `ready-for-dev` issue to a PR. `/work-backlog` (below) runs it for every eligible issue. The skill (`.claude/skills/implement-issue/`) runs these steps in order:
+The pipeline is a set of global Claude Code skills and agents in `~/.claude/` on the owner's machine. They work in any repo that has a `.claude/pipeline.json` (the check commands, folders and limits the scripts use) and a `.claude/pipeline.md` (the project profile every agent reads first). Both files, and `.claude/risk-rules.md`, are identical in `rpdr-fantasy-league` and `rpdr-fantasy-web`. Start Claude Code in one of the repos, not in the folder above them.
 
-1. **Ready check:** the issue must be open, labeled `ready-for-dev`, and pass the definition of ready.
-2. **Design:** the `designer` agent writes the approach to `AI/plan-files/<repo>-<N>.md`, maps each acceptance criterion to it, and lists every file it will touch. It decides anything a reasonable engineer could, and records the call in the journal.
-3. **Design review:** the `design-reviewer` agent checks the design in a fresh context, against the issue, the docs and the code. A failed design is revised at most twice. A question only the owner can answer stops the run at once.
-4. **Risk notes:** a design or diff that matches a rule in `.claude/implement-issue/risk-rules.md` (API contract, schema and migrations, auth) doesn't stop the run. Every match is listed in the PR's `## Risk` section, so the owner knows where to look.
-5. **Plan:** the `planner` agent writes the file-by-file steps and a test for each criterion to `AI/code-plans/<repo>-<N>.md`.
-6. **Branch:** a new branch `<type>/<N>-<slug>` from a fresh `origin/main`, in its own worktree under `../.worktrees/`. A resumed branch is rebased onto `origin/main`. The owner's checkout is never switched.
-7. **Implement and test:** the `implementer` and `tester` agents take turns, at most 3 rounds. `verify.cjs` builds, lints and tests, and fails on anything `main` doesn't already fail on, on fewer tests, or on a new `.skip`/`.only`.
-8. **PR:** the `pr-author` agent fills in the template, and the PR opens into `main`. Nothing merges it.
+- **`/plan-task <N>`** (interactive): the `designer` agent drafts the design. The owner settles open questions in the conversation, and the `design-reviewer` agent checks it. The approval is recorded in the journal, tied to the design's exact text.
+- **`/implement-issue <N>`**: takes a `ready-for-dev` issue to a PR. Ready check, then the design and review (skipped when `/plan-task` already approved the design), plan, a branch `<type>/<N>-<slug>` in its own worktree under `../.worktrees/` (the owner's checkout is never switched), then the `swe` and `tester` agents take turns for at most 3 rounds, then the `pr-author` agent writes the PR. Nothing merges it.
+- **`/work-backlog`** (run from `rpdr-fantasy-league`): runs `/implement-issue` for every eligible issue in league and web, one at a time. Each runs as a headless `claude -p` in its own repo, with its own context, a 45-minute limit and a $25 budget cap (`pipeline.json` `backlog`). League issues go first, then oldest first. `--dry-run` lists what would run. Say "stop" to end it within 15 seconds.
 
-**The journal.** Every issue has a journal at `AI/issue-files/<repo>-<N>.md` (`AI/` is the folder next to the repos). It has a status line, `## Logs` (what each agent did, as it worked), `## Decisions` (key calls and why), `## Open question` and `## Owner decision`. Only `journal.cjs` writes its structure; agents never write under `## Owner decision`.
+**Guardrails.** Every agent's output is checked by script before the next step uses it. Designs are capped at 8,000 characters and plans at 12,000, with limits on pasted code. Each review and test report must start with a verdict. After each `swe` round, a scope check fails any changed file the plan doesn't list unless the agent explains it. A diff over 2,000 lines stops the run for the owner. Review and fix loops have hard limits. `verify.cjs` runs the checks in `pipeline.json` and fails on anything `main` doesn't already fail on, on fewer tests, or on a new skip. Risk-rule matches (API contract, schema and migrations, auth) never stop a run; the PR's `## Risk` section lists them.
 
-**Stops.** The run stops for the owner only when it truly needs a decision: the design fails review 3 times or raises an owner-only question, the planner can't build the design, tests still fail after 3 rounds, or a rebase onto `main` conflicts. It writes the question, the options with trade-offs and the agent's view under `## Open question`, sets the status to `needs owner`, and leaves a short comment on the issue. To answer, write your decision under `## Owner decision` and run `/work-backlog` (or `/implement-issue <N>`) again: it resumes from the step that stopped. Mechanical failures (a script error) set the status to `failed` and are retried on the next run.
+**The journal.** Every issue has a journal at `AI/issue-files/<repo>-<N>.md`, holding the status line, `## Logs`, `## Decisions`, `## Open question` and `## Owner decision`. Designs are in `AI/plan-files/`, code plans in `AI/code-plans/`, and run scratch files in `AI/runs/<repo>-<N>/`. Only `journal.cjs` writes the journal's structure.
 
-Agents may add or upgrade npm packages; the PR lists each one. All agents run Claude Opus 5.5.
+**Stops.** A run stops for the owner only when it truly needs a decision. That happens when the design fails review 3 times or raises an owner-only question, the design or plan keeps exceeding its size cap, the planner can't build the design, tests still fail after 3 rounds, the diff is too large, or a rebase conflicts. It writes the question, the options and its view under `## Open question`, sets the status to `needs owner`, and comments on the issue. Answer under `## Owner decision` and run `/implement-issue <N>` or `/work-backlog` again. Mechanical failures set the status to `failed` and are retried on the next run.
 
-`.claude/settings.json` allows every command and tool without a prompt, so headless runs never stall. A `PreToolUse` hook (`.claude/implement-issue/scripts/guard.cjs`) and the deny list block only merging PRs, pushing to `main` (including force-pushing or deleting it), and adding `ready-for-dev` or `skip-issue-check`. Both apply to every Claude Code session in these repos, the owner's included. **This means agents can run any other command on the owner's machine** (including deleting files and anything `gh` or the AWS CLI can do), which the owner chose so runs stay autonomous.
-
-### /work-backlog
-
-In `rpdr-fantasy-league`, run `/work-backlog` in Claude Code to take every eligible `ready-for-dev` issue in league and web to a PR, one at a time. It exits when nothing eligible is left. `/work-backlog --dry-run` lists what would run and what's skipped, without starting anything.
-
-- **One issue at a time.** Each runs as a headless `claude -p "/implement-issue <N>"` in its own repo, with a 45-minute limit and a $25 budget cap (`.claude/work-backlog/config.json`). League issues go first, oldest first. On macOS the loop holds `caffeinate -i` while it runs, so the Mac doesn't idle-sleep mid-issue. Time asleep would still count against the 45 minutes.
-- **Eligible:** open, labeled `ready-for-dev`, not `type: epic`, with no open PR that closes it, and not already tried in this run. Its journal is missing, or says `running`, `failed` or `timed out` (retried once per run), or `needs owner` with a decision written under `## Owner decision`.
-- **Never touched:** issues without `ready-for-dev`, and issues waiting on an owner decision. `rpdr-fantasy-ios-app` is out of scope.
-- **Watch-only:** a repo whose `main` doesn't have `/implement-issue` yet is listed in the summary but not run.
-- **Files:** `AI/plan-files/` (designs), `AI/code-plans/` (implementation plans), `AI/issue-files/` (journals), and `AI/runs/` (raw run output, one summary table per run, and each issue's scratch files in `AI/runs/<repo>-<N>/`).
-- **Progress:** while an issue runs, the loop checks its journal every 15 seconds and prints each new step the pipeline logs, so the session shows which step it's on.
-- **Stopping:** say "stop" to the session (it creates `AI/runs/STOP`), or press Ctrl+C in a terminal. The whole run ends within 15 seconds: the issue in progress is killed, marked `failed: stopped by owner`, and retried on the next run.
+**Models and permissions.** The designer, design-reviewer and planner run Claude Opus; the swe, tester and PR author run Claude Sonnet. Agents may add or upgrade npm packages; the PR lists each one. The guard hook (`~/.claude/skills/implement-issue/scripts/guard.cjs --always`, set in `.claude/settings.json`) and the deny list block merging PRs, pushing to `main`, and adding `ready-for-dev` or `skip-issue-check`, in every session in these repos. `rpdr-fantasy-league` allows every other command without a prompt. **This means agents can run any other command on the owner's machine**, which the owner chose so runs stay autonomous.
 
 ## Enforcement
 
