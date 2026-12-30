@@ -19,3 +19,4 @@ Rules that matter most:
 - Never log passwords or tokens. Never commit `.env*` files except `.env.sample`.
 - Backend tests are few: Jest runs `src/__tests__/` (`npm test`). Check that `npm run build` and `npm test` pass after every change.
 - If code and docs disagree, trust the code and fix the doc in the same change.
+- Scratch files (drafts, issue or PR bodies, throwaway scripts, command output) go in `~/Desktop/projects/ai-scratchpad/rpdr-fantasy/`, never in the repo or `/tmp`.

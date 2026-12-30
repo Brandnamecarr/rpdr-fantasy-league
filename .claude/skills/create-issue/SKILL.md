@@ -92,10 +92,10 @@ Only use labels that exist. List them with `gh label list -R Brandnamecarr/<repo
 
 ## 5. Validate
 
-Write the body to a file in the scratchpad (not the repo), then run from the repo root:
+Write the body to a file in `~/Desktop/projects/ai-scratchpad/rpdr-fantasy/` (not the repo, and not `/tmp`), then run from the repo root:
 
 ```sh
-node .claude/skills/create-issue/check-issue.cjs <scratchpad>/issue-body.md "needs-refinement" "type: <type>" "area: <area>"
+node .claude/skills/create-issue/check-issue.cjs ~/Desktop/projects/ai-scratchpad/rpdr-fantasy/issue-body.md "needs-refinement" "type: <type>" "area: <area>"
 ```
 
 It runs the same definition-of-ready check as `sync-readiness-labels.yml`, plus the rules here. Fix everything it reports and run it again until it prints `OK`.
@@ -111,7 +111,7 @@ If you found the problem while doing other work, finish or pause that work first
 ```sh
 gh issue create -R Brandnamecarr/<repo> \
   --title "<title>" \
-  --body-file <scratchpad>/issue-body.md \
+  --body-file ~/Desktop/projects/ai-scratchpad/rpdr-fantasy/issue-body.md \
   --label "needs-refinement" --label "type: <type>" --label "area: <area>"
 ```
 
