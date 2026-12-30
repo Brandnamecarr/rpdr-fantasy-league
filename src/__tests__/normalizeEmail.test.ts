@@ -3,7 +3,6 @@ import jwt from 'jsonwebtoken';
 import { FlatLeague, leagueRow, leagueView, rosterRow, joinRequestRow, userFindUnique, userId, SEASON_ID } from './helpers/relationRows';
 import prisma from '../db/prisma.client';
 import { normalizeEmail, normalizeEmails, normalizeNotificationSource } from '../util/email/normalizeEmail';
-import { protect } from '../util/credentials/TokenManager';
 import { createLeague } from '../services/league.service';
 import { addUserToLeague, createJoinRequest } from '../services/leagueOps.service';
 import { makeNewNotification } from '../services/notification.service';
@@ -74,12 +73,35 @@ describe('normalizeEmail helpers', () => {
 });
 
 describe('protect', () => {
-    it('normalizes the email from the JWT before controllers see it', () => {
-        const token = jwt.sign({ id: 1, email: 'mixed@Case.com' }, 'testing');
-        const req = { headers: { authorization: `Bearer ${token}` } } as unknown as AuthRequest;
-        const next = jest.fn();
-        protect(req, {} as Response, next);
+    // Doc: The test's own JWT secret. TokenManager reads JWT_SECRET once at load, so it is loaded
+    // Doc: below with this value, whatever .env or CI sets (#181).
+    const TEST_JWT_SECRET = 'normalize-email-test-secret';
+    let protect: typeof import('../util/credentials/TokenManager').protect;
 
+    beforeAll(() => {
+        const saved = process.env.JWT_SECRET;
+        process.env.JWT_SECRET = TEST_JWT_SECRET;
+        try {
+            jest.isolateModules(() => {
+                protect = require('../util/credentials/TokenManager').protect;
+            });
+        } finally {
+            if (saved === undefined) delete process.env.JWT_SECRET;
+            else process.env.JWT_SECRET = saved;
+        }
+    });
+
+    it('normalizes the email from the JWT before controllers see it', async () => {
+        const token = jwt.sign({ id: 1, email: 'mixed@Case.com' }, TEST_JWT_SECRET);
+        const req = { headers: { authorization: `Bearer ${token}` } } as unknown as AuthRequest;
+        const res = {} as Response & { status: jest.Mock; json: jest.Mock };
+        res.status = jest.fn().mockReturnValue(res);
+        res.json = jest.fn().mockReturnValue(res);
+        const next = jest.fn();
+
+        await protect(req, res, next);
+
+        expect(res.status).not.toHaveBeenCalled();
         expect(next).toHaveBeenCalled();
         expect(req.user?.email).toBe('MIXED@CASE.COM');
     });
