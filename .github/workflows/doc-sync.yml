@@ -76,11 +76,9 @@ jobs:
                - routes, request/response shapes, enums, workflow IDs, cross-repo contracts
                - schema and data-model changes
                - a sharp edge that was fixed: delete its entry in docs/gotchas.md
-               - a new sharp edge: add an entry to docs/gotchas.md
+               - a new sharp edge: add an entry to docs/gotchas.md if this repo has one; otherwise name it
+                 in the summary so the owner can file an issue
                - a recipe whose steps no longer work
-            4. If you edited any doc, set the "Last verified against `main` @ `<sha>` (<date>)" line in
-               docs/README.md to the merge commit's 7-character SHA and today's UTC date. Do the same for
-               the `main @ <sha>` stamp in any other doc you edited that has one.
 
             Rules:
             - Edit only files under docs/. Never edit docs/workflow.md: it must stay identical across

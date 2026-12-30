@@ -10,7 +10,7 @@ Read this first. This file is identical in `rpdr-fantasy-league` and `rpdr-fanta
 
 ## Read before designing (only what applies)
 - League: `docs/README.md`, then `architecture.md`, `style.md`, `gotchas.md`, `domain.md`, `data-model.md`. `docs/contracts.md` whenever a route, shape, enum or workflow ID may change. `docs/recipes/` for a matching recipe.
-- Web: `docs/README.md`, `architecture.md`, `style.md`, `gotchas.md`.
+- Web: `docs/README.md`, `architecture.md`, `style.md`, plus league `docs/gotchas.md`.
 
 ## Code rules
 - League layers: `routes/` → `controllers/` → `services/` → `prisma`. Follow `docs/style.md`, not the nearest legacy file.

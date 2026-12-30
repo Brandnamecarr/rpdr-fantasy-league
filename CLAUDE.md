@@ -8,7 +8,7 @@ Express + Prisma + PostgreSQL backend for RPDR Fantasy. The frontend lives in th
 
 **To file an issue, use the `create-issue` skill** ([.claude/skills/create-issue/SKILL.md](.claude/skills/create-issue/SKILL.md)). It shows you the draft first, labels the issue `needs-refinement`, and the owner adds `ready-for-dev` once it's good.
 
-**To design an issue with the owner first, run `/plan-task <N>`.** **To implement a `ready-for-dev` issue, run `/implement-issue <N>`.** Both are global skills (`~/.claude/skills/`) driven by this project's [.claude/pipeline.md](.claude/pipeline.md) profile and [.claude/pipeline.json](.claude/pipeline.json). `/implement-issue` designs, reviews, plans, implements, tests and opens the PR, and keeps its design, code plan and journal in `AI/` next to the repos. It stops only for a real owner decision, written to the issue's journal in `AI/issue-files/`.
+**To design an issue with the owner first, run `/plan-task <N>`.** **To implement a `ready-for-dev` issue, run `/implement-issue <N>`.** Both are global skills (`~/.claude/skills/`), installed only on the owner's machine and driven by this project's [.claude/pipeline.md](.claude/pipeline.md) profile and [.claude/pipeline.json](.claude/pipeline.json). `/implement-issue` designs, reviews, plans, implements, tests and opens the PR, and keeps its design, code plan and journal in `AI/` next to the repos. It stops only for a real owner decision, written to the issue's journal in `AI/issue-files/`.
 
 **To work through every `ready-for-dev` issue, run `/work-backlog`.** It runs `/implement-issue` on each eligible issue in league and web, one at a time, each in its own headless session, until none are left.
 
