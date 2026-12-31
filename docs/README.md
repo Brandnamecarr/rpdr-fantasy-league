@@ -8,9 +8,10 @@
 1. [domain.md](domain.md): what franchises, seasons, leagues, rosters, brackets and surveys are, and how scoring works.
 2. [architecture.md](architecture.md): request flow, auth, background jobs, deployment.
 3. [data-model.md](data-model.md): tables, the implicit keys that join them, and season archiving.
-4. [contracts.md](contracts.md): every route, and what must stay in sync with `rpdr-fantasy-web`.
-5. [gotchas.md](gotchas.md): sharp edges. Read it before changing auth, emails, leagues or scoring.
-6. [style.md](style.md): conventions for **new** code. Legacy code doesn't always follow them, so don't copy it blindly.
+4. [timing.md](timing.md): what sets and closes season dates, the finale poll and weekly fan surveys, plus known gaps.
+5. [contracts.md](contracts.md): every route, and what must stay in sync with `rpdr-fantasy-web`.
+6. [gotchas.md](gotchas.md): sharp edges. Read it before changing auth, emails, leagues or scoring.
+7. [style.md](style.md): conventions for **new** code. Legacy code doesn't always follow them, so don't copy it blindly.
 
 ## Recipes (step-by-step checklists)
 
